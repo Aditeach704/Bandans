@@ -58,9 +58,31 @@ function readInitialLang(): LanguageCode {
   }
 }
 
+function resolveRouteFromPath(pathname: string): {
+  view: AppView;
+  lockedRole?: 'staff' | 'admin';
+} {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/staff-login') return { view: 'auth', lockedRole: 'staff' };
+  if (clean === '/admin-login') return { view: 'auth', lockedRole: 'admin' };
+  return { view: 'home' };
+}
+
+function pushPath(pathname: string) {
+  if (window.location.pathname !== pathname) {
+    window.history.pushState({}, '', pathname);
+  }
+}
+
 export default function App() {
-  const [view, setView] = useState<AppView>('home');
-  const [authInitialRole, setAuthInitialRole] = useState<UserRole>('customer');
+  const initialRoute = resolveRouteFromPath(window.location.pathname);
+  const [view, setView] = useState<AppView>(initialRoute.view);
+  const [lockedAuthRole, setLockedAuthRole] = useState<'staff' | 'admin' | undefined>(
+    initialRoute.lockedRole
+  );
+  const [authInitialRole, setAuthInitialRole] = useState<UserRole>(
+    initialRoute.lockedRole || 'customer'
+  );
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
@@ -110,6 +132,14 @@ export default function App() {
         setCurrentUser(me);
         setReviews(Array.isArray(revList) ? revList : []);
         setLoadError('');
+        const route = resolveRouteFromPath(window.location.pathname);
+        if (route.lockedRole === 'admin' && me?.role === 'admin') {
+          setView('admin');
+          setLockedAuthRole(undefined);
+        } else if (route.lockedRole === 'staff' && (me?.role === 'staff' || me?.role === 'admin')) {
+          setView('staff');
+          setLockedAuthRole(undefined);
+        }
       })
       .catch((err) => {
         if (!active) return;
@@ -121,8 +151,16 @@ export default function App() {
           setAuthChecked(true);
         }
       });
+    const onPopState = () => {
+      const route = resolveRouteFromPath(window.location.pathname);
+      setView(route.view);
+      setLockedAuthRole(route.lockedRole);
+      setAuthInitialRole(route.lockedRole || 'customer');
+    };
+    window.addEventListener('popstate', onPopState);
     return () => {
       active = false;
+      window.removeEventListener('popstate', onPopState);
     };
   }, []);
 
@@ -168,31 +206,45 @@ export default function App() {
 
   const handleNavigate = (nextView: AppView) => {
     if (nextView === 'account' && !currentUser) {
-      setAuthInitialRole('customer');
-      setView('auth');
-    } else if (
+      setCartInitialStep('bag');
+      setCartOpen(true);
+      return;
+    }
+    if (
       nextView === 'staff' &&
       currentUser?.role !== 'staff' &&
       currentUser?.role !== 'admin'
     ) {
+      setLockedAuthRole('staff');
       setAuthInitialRole('staff');
       setView('auth');
+      pushPath('/staff-login');
     } else if (nextView === 'admin' && currentUser?.role !== 'admin') {
+      setLockedAuthRole('admin');
       setAuthInitialRole('admin');
       setView('auth');
+      pushPath('/admin-login');
     } else {
+      setLockedAuthRole(undefined);
       if (nextView === 'auth') setAuthInitialRole('customer');
       setView(nextView);
+      if (window.location.pathname === '/staff-login' || window.location.pathname === '/admin-login') {
+        pushPath('/');
+      }
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleOpenAdmin = () => {
     if (currentUser?.role === 'admin') {
+      setLockedAuthRole(undefined);
       setView('admin');
+      pushPath('/');
     } else {
+      setLockedAuthRole('admin');
       setAuthInitialRole('admin');
       setView('auth');
+      pushPath('/admin-login');
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -202,9 +254,11 @@ export default function App() {
     target?: 'home' | 'account' | 'staff' | 'admin'
   ) => {
     setCurrentUser(user);
+    setLockedAuthRole(undefined);
     const nextView =
       target || (user.role === 'admin' ? 'admin' : user.role === 'staff' ? 'staff' : 'home');
     setView(nextView);
+    pushPath('/');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -215,8 +269,10 @@ export default function App() {
       // Clear local session state even if network request fails.
     }
     setCurrentUser(null);
+    setLockedAuthRole(undefined);
     setAuthInitialRole('customer');
     setView('home');
+    pushPath('/');
     showToast('Signed out successfully.');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -284,18 +340,24 @@ export default function App() {
     );
   }
 
-  // Mandatory Auth-First Entry Gate: Sign Up first, then Login, Staff Login, Admin Login
-  if (!currentUser) {
+  // Dedicated /staff-login and /admin-login routes (only shown on those URLs)
+  if (view === 'auth' && lockedAuthRole) {
     return (
       <div className="min-h-screen bg-[var(--bg-page)] text-[var(--ink-primary)]">
         <AuthView
+          key={lockedAuthRole}
           standalone
-          initialRole={authInitialRole}
-          initialUserMode="signup"
+          initialRole={lockedAuthRole}
+          lockedRole={lockedAuthRole}
           lang={lang}
           theme={theme}
           onChangeLang={setLang}
           onToggleTheme={toggleTheme}
+          onBackHome={() => {
+            setLockedAuthRole(undefined);
+            setView('home');
+            pushPath('/');
+          }}
           onAuthenticated={handleAuthenticated}
           onNotify={showToast}
         />
@@ -358,7 +420,7 @@ export default function App() {
             onNotify={showToast}
           />
         )}
-        {view === 'account' && (
+        {view === 'account' && currentUser && (
           <UserDashboardView
             user={currentUser}
             onUserUpdated={setCurrentUser}
@@ -368,15 +430,17 @@ export default function App() {
             onNotify={showToast}
           />
         )}
-        {view === 'staff' && (currentUser.role === 'staff' || currentUser.role === 'admin') && (
-          <StaffDashboardView
-            user={currentUser}
-            onUserUpdated={setCurrentUser}
-            onLogout={handleLogout}
-            onNotify={showToast}
-          />
-        )}
-        {view === 'admin' && currentUser.role === 'admin' && (
+        {view === 'staff' &&
+          currentUser &&
+          (currentUser.role === 'staff' || currentUser.role === 'admin') && (
+            <StaffDashboardView
+              user={currentUser}
+              onUserUpdated={setCurrentUser}
+              onLogout={handleLogout}
+              onNotify={showToast}
+            />
+          )}
+        {view === 'admin' && currentUser?.role === 'admin' && (
           <AdminDashboardView
             user={currentUser}
             products={products}
@@ -417,6 +481,10 @@ export default function App() {
         }}
         onUpdateQty={handleUpdateQty}
         onClearCart={handleClearCart}
+        onAuthenticated={(user) => {
+          setCurrentUser(user);
+          showToast(`Welcome, ${user.name}!`);
+        }}
         onOrderPlaced={handleOrderPlaced}
         onTrackOrder={handleTrackOrder}
       />

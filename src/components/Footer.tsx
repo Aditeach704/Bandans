@@ -10,22 +10,19 @@ interface FooterProps {
 
 export function Footer({ onNavigate, currentUser, lang }: FooterProps) {
   const t = TRANSLATIONS[lang];
-  const portalTarget: AppView =
-    currentUser?.role === 'admin'
+  const portalTarget: AppView | null = currentUser
+    ? currentUser.role === 'admin'
       ? 'admin'
-      : currentUser?.role === 'staff'
+      : currentUser.role === 'staff'
       ? 'staff'
-      : currentUser
-      ? 'account'
-      : 'auth';
+      : 'account'
+    : null;
   const portalLabel =
     currentUser?.role === 'admin'
       ? t.nav.admin
       : currentUser?.role === 'staff'
       ? t.nav.staff
-      : currentUser
-      ? t.nav.account
-      : t.nav.signIn;
+      : t.nav.account;
 
   return (
     <footer className="app-footer">
@@ -56,9 +53,11 @@ export function Footer({ onNavigate, currentUser, lang }: FooterProps) {
             <button type="button" onClick={() => onNavigate('faq')} className="hover:text-[var(--accent)] cursor-pointer whitespace-nowrap">
               {t.nav.faq}
             </button>
-            <button type="button" onClick={() => onNavigate(portalTarget)} className="hover:text-[var(--accent)] cursor-pointer whitespace-nowrap">
-              {portalLabel}
-            </button>
+            {portalTarget && (
+              <button type="button" onClick={() => onNavigate(portalTarget)} className="hover:text-[var(--accent)] cursor-pointer whitespace-nowrap">
+                {portalLabel}
+              </button>
+            )}
           </div>
         </div>
 

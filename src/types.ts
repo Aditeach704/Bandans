@@ -195,7 +195,7 @@ export interface Order {
 
 export interface AdminNotification {
   id: string;
-  type: 'order_completed' | 'order_placed';
+  type: 'order_completed' | 'order_placed' | 'order_updated';
   orderId: string;
   message: string;
   actorName: string;

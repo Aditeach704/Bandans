@@ -30,6 +30,11 @@ async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
   const isJson = contentType.toLowerCase().includes('application/json');
   const payload = (isJson ? await res.json().catch(() => ({})) : {}) as { error?: string } & T;
   if (!res.ok) {
+    if (res.status === 405 && !isJson) {
+      throw new Error(
+        'This host only serves static files and cannot run /api/* routes (HTTP 405). Deploy with the Node server (server.ts) on a Node.js host (or publish directly from AI Studio) so login and orders work.'
+      );
+    }
     throw new Error(payload.error || `Request failed (${res.status}).`);
   }
   if (!isJson) {

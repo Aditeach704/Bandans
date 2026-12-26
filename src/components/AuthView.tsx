@@ -20,12 +20,14 @@ const HERO_IMG = '/src/assets/images/hero_incense_ritual_1798201653836.jpg';
 
 interface AuthViewProps {
   initialRole?: UserRole;
+  lockedRole?: 'staff' | 'admin';
   initialUserMode?: 'signup' | 'login';
   lang: LanguageCode;
   theme: ThemeMode;
   onChangeLang: (lang: LanguageCode) => void;
   onToggleTheme: () => void;
   standalone?: boolean;
+  onBackHome?: () => void;
   onAuthenticated: (user: UserProfile, target?: 'home' | 'account' | 'staff' | 'admin') => void;
   onNotify: (message: string, isError?: boolean) => void;
 }
@@ -34,24 +36,25 @@ type PortalView = 'user_signup' | 'user_login' | 'staff_login' | 'admin_login';
 
 export function AuthView({
   initialRole = 'customer',
+  lockedRole,
   initialUserMode = 'signup',
   lang,
   theme,
   onChangeLang,
   onToggleTheme,
   standalone = false,
+  onBackHome,
   onAuthenticated,
   onNotify,
 }: AuthViewProps) {
   const t = TRANSLATIONS[lang];
 
   const resolveInitialPortal = (): PortalView => {
-    if (initialRole === 'admin') return 'admin_login';
-    if (initialRole === 'staff') return 'staff_login';
+    if (lockedRole === 'admin' || initialRole === 'admin') return 'admin_login';
+    if (lockedRole === 'staff' || initialRole === 'staff') return 'staff_login';
     return initialUserMode === 'login' ? 'user_login' : 'user_signup';
   };
 
-  // First open ALWAYS shows User Sign Up first!
   const [portal, setPortal] = useState<PortalView>(resolveInitialPortal);
   const [bootstrap, setBootstrap] = useState<AuthBootstrapStatus>({
     adminClaimed: true,
@@ -150,9 +153,24 @@ export function AuthView({
       {standalone && (
         <header className="app-header sticky top-0 z-30 backdrop-blur-md">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5">
-            <span className="font-display text-2xl font-semibold tracking-[0.04em] text-[var(--ink-primary)] whitespace-nowrap shrink-0">
-              Bandana's®
-            </span>
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={onBackHome}
+                className="font-display text-2xl font-semibold tracking-[0.04em] text-[var(--ink-primary)] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Bandana's®
+              </button>
+              {onBackHome && (
+                <button
+                  type="button"
+                  onClick={onBackHome}
+                  className="text-xs text-[var(--ink-muted)] hover:text-[var(--accent)] cursor-pointer whitespace-nowrap"
+                >
+                  ← Back to store
+                </button>
+              )}
+            </div>
             <div className="flex items-center gap-2 shrink-0">
               <div
                 role="group"
@@ -499,62 +517,76 @@ export function AuthView({
               </form>
             )}
 
-            {/* Required Clear Account-Type Links Under Primary Action */}
-            <div className="border-t border-[var(--line)] pt-5 space-y-2.5 text-sm">
-              {portal === 'user_signup' ? (
-                <button
-                  type="button"
-                  onClick={() => switchPortal('user_login')}
-                  className="flex w-full items-center justify-between rounded-sm border border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2.5 text-left hover:border-[var(--accent)] transition-colors cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2 text-[var(--ink-secondary)]">
-                    <Users className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
-                    <span>{t.auth.alreadyHaveAccount}</span>
-                  </span>
-                  <span className="font-semibold text-[var(--accent)]">{t.auth.loginLink} →</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => switchPortal('user_signup')}
-                  className="flex w-full items-center justify-between rounded-sm border border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2.5 text-left hover:border-[var(--accent)] transition-colors cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2 text-[var(--ink-secondary)]">
-                    <Users className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
-                    <span>{t.auth.needAccount}</span>
-                  </span>
-                  <span className="font-semibold text-[var(--accent)]">{t.auth.signupLink} →</span>
-                </button>
-              )}
+            {/* Show portal switchers only when NOT on a locked /staff-login or /admin-login route */}
+            {lockedRole ? (
+              onBackHome && (
+                <div className="border-t border-[var(--line)] pt-5 text-center">
+                  <button
+                    type="button"
+                    onClick={onBackHome}
+                    className="text-xs text-[var(--ink-muted)] hover:text-[var(--accent)] cursor-pointer"
+                  >
+                    ← Return to Bandana's® storefront
+                  </button>
+                </div>
+              )
+            ) : (
+              <div className="border-t border-[var(--line)] pt-5 space-y-2.5 text-sm">
+                {portal === 'user_signup' ? (
+                  <button
+                    type="button"
+                    onClick={() => switchPortal('user_login')}
+                    className="flex w-full items-center justify-between rounded-sm border border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2.5 text-left hover:border-[var(--accent)] transition-colors cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2 text-[var(--ink-secondary)]">
+                      <Users className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+                      <span>{t.auth.alreadyHaveAccount}</span>
+                    </span>
+                    <span className="font-semibold text-[var(--accent)]">{t.auth.loginLink} →</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => switchPortal('user_signup')}
+                    className="flex w-full items-center justify-between rounded-sm border border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-2.5 text-left hover:border-[var(--accent)] transition-colors cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2 text-[var(--ink-secondary)]">
+                      <Users className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+                      <span>{t.auth.needAccount}</span>
+                    </span>
+                    <span className="font-semibold text-[var(--accent)]">{t.auth.signupLink} →</span>
+                  </button>
+                )}
 
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => switchPortal('staff_login')}
-                  className={`flex items-center justify-center gap-2 rounded-sm border px-3 py-2.5 text-xs font-medium cursor-pointer transition-colors ${
-                    portal === 'staff_login'
-                      ? 'border-[var(--accent)] bg-[var(--accent-gold-bg)] text-[var(--accent)]'
-                      : 'border-[var(--line)] text-[var(--ink-secondary)] hover:border-[var(--accent)]'
-                  }`}
-                >
-                  <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t.auth.alreadyStaff} {t.auth.staffLoginLink}</span>
-                </button>
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => switchPortal('staff_login')}
+                    className={`flex items-center justify-center gap-2 rounded-sm border px-3 py-2.5 text-xs font-medium cursor-pointer transition-colors ${
+                      portal === 'staff_login'
+                        ? 'border-[var(--accent)] bg-[var(--accent-gold-bg)] text-[var(--accent)]'
+                        : 'border-[var(--line)] text-[var(--ink-secondary)] hover:border-[var(--accent)]'
+                    }`}
+                  >
+                    <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t.auth.alreadyStaff} {t.auth.staffLoginLink}</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => switchPortal('admin_login')}
-                  className={`flex items-center justify-center gap-2 rounded-sm border px-3 py-2.5 text-xs font-medium cursor-pointer transition-colors ${
-                    portal === 'admin_login'
-                      ? 'border-[var(--accent)] bg-[var(--accent-gold-bg)] text-[var(--accent)]'
-                      : 'border-[var(--line)] text-[var(--ink-secondary)] hover:border-[var(--accent)]'
-                  }`}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t.auth.alreadyAdmin} {t.auth.adminLoginLink}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => switchPortal('admin_login')}
+                    className={`flex items-center justify-center gap-2 rounded-sm border px-3 py-2.5 text-xs font-medium cursor-pointer transition-colors ${
+                      portal === 'admin_login'
+                        ? 'border-[var(--accent)] bg-[var(--accent-gold-bg)] text-[var(--accent)]'
+                        : 'border-[var(--line)] text-[var(--ink-secondary)] hover:border-[var(--accent)]'
+                    }`}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t.auth.alreadyAdmin} {t.auth.adminLoginLink}</span>
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </div>

@@ -193,6 +193,14 @@ export function AdminDashboardView({
       },
     });
 
+    const refreshLiveSummary = () => {
+      fetchAdminSummary()
+        .then((nextSummary) => setSummary(nextSummary))
+        .catch(() => {
+          // Non-fatal background summary refresh.
+        });
+    };
+
     const closeOrders = openSafeEventSource('/api/orders/stream', {
       'order:created': (event) => {
         try {
@@ -208,6 +216,7 @@ export function AdminDashboardView({
               assignedTo: incoming.assignedTo,
             },
           }));
+          refreshLiveSummary();
         } catch {
           // Ignore malformed event.
         }
@@ -226,6 +235,7 @@ export function AdminDashboardView({
               assignedTo: incoming.assignedTo,
             },
           }));
+          refreshLiveSummary();
         } catch {
           // Ignore malformed event.
         }

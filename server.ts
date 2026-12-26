@@ -157,7 +157,7 @@ function broadcastOrderEvent(event: 'order:created' | 'order:updated', order: Or
 }
 
 function pushAdminNotification(input: {
-  type: 'order_completed' | 'order_placed';
+  type: 'order_completed' | 'order_placed' | 'order_updated';
   orderId: string;
   message: string;
   actorName: string;
@@ -1231,7 +1231,7 @@ app.get('/api/orders/:id', (req: Request, res: Response) => {
   res.json({ order: found });
 });
 
-app.post('/api/orders', (req: AuthedRequest, res: Response) => {
+app.post('/api/orders', requireAuth, (req: AuthedRequest, res: Response) => {
   const body = (req.body || {}) as Record<string, unknown>;
 
   // Only Cash on Delivery is accepted
@@ -1375,6 +1375,7 @@ function handleOrderUpdate(req: AuthedRequest, res: Response): void {
     return;
   }
   const previousStatus = orders[idx].status;
+  const previousPayment = orders[idx].paymentStatus;
   const updated = applyOrderPatch(orders[idx], (req.body || {}) as Record<string, unknown>);
   orders[idx] = updated;
   writeJsonAtomic(ORDERS_FILE, orders);
@@ -1382,13 +1383,29 @@ function handleOrderUpdate(req: AuthedRequest, res: Response): void {
   broadcastOrderEvent('order:updated', updated);
 
   let adminNotified = false;
+  const actorName = req.user?.name || 'Staff';
+  const actorRole: UserRole = req.user?.role || 'staff';
   if (previousStatus !== 'Delivered' && updated.status === 'Delivered') {
-    const actorName = req.user?.name || 'Staff';
-    const actorRole: UserRole = req.user?.role || 'staff';
     pushAdminNotification({
       type: 'order_completed',
       orderId: updated.id,
       message: `Order ${updated.id} for ${updated.delivery.recipient} was marked Delivered / Completed by ${actorName} (${actorRole}).`,
+      actorName,
+      actorRole,
+    });
+    adminNotified = true;
+  } else if (previousStatus !== updated.status || previousPayment !== updated.paymentStatus) {
+    const changes: string[] = [];
+    if (previousStatus !== updated.status) {
+      changes.push(`status: ${previousStatus} → ${updated.status}`);
+    }
+    if (previousPayment !== updated.paymentStatus) {
+      changes.push(`payment: ${previousPayment} → ${updated.paymentStatus}`);
+    }
+    pushAdminNotification({
+      type: 'order_updated',
+      orderId: updated.id,
+      message: `Order ${updated.id} (${updated.delivery.recipient}) updated by ${actorName} (${actorRole}) — ${changes.join(', ')}.`,
       actorName,
       actorRole,
     });

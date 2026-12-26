@@ -29,21 +29,21 @@ export function Header({
   const [mobileOpen, setMobileOpen] = useState(false);
   const t = TRANSLATIONS[lang];
 
-  const portalItem: { view: AppView; label: string } = !currentUser
-    ? { view: 'auth', label: t.nav.signIn }
-    : currentUser.role === 'admin'
-    ? { view: 'admin', label: t.nav.admin }
-    : currentUser.role === 'staff'
-    ? { view: 'staff', label: t.nav.staff }
-    : { view: 'account', label: t.nav.account };
-
   const navItems: { view: AppView; label: string }[] = [
     { view: 'home', label: t.nav.shop },
     { view: 'story', label: t.nav.story },
     { view: 'track', label: t.nav.track },
     { view: 'faq', label: t.nav.faq },
-    portalItem,
   ];
+  if (currentUser) {
+    navItems.push(
+      currentUser.role === 'admin'
+        ? { view: 'admin', label: t.nav.admin }
+        : currentUser.role === 'staff'
+        ? { view: 'staff', label: t.nav.staff }
+        : { view: 'account', label: t.nav.account }
+    );
+  }
 
   const handleNav = (view: AppView) => {
     setMobileOpen(false);

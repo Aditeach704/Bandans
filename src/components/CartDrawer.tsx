@@ -13,9 +13,10 @@ import {
   FREE_SHIPPING_THRESHOLD,
   MAX_QTY_PER_ITEM,
   validateDeliveryDetails,
+  validateRegistrationInput,
 } from '../utils/storeLogic';
 import { TRANSLATIONS } from '../utils/i18n';
-import { placeOrder } from '../utils/api';
+import { loginWithRole, placeOrder, registerCustomer } from '../utils/api';
 import { ProductArtwork } from './ProductArtwork';
 
 interface CartDrawerProps {
@@ -27,6 +28,7 @@ interface CartDrawerProps {
   onClose: () => void;
   onUpdateQty: (productId: string, quantity: number, unitPrice?: number) => void;
   onClearCart: () => void;
+  onAuthenticated: (user: UserProfile) => void;
   onOrderPlaced: (order: Order) => void;
   onTrackOrder: (orderId: string) => void;
 }
@@ -42,7 +44,7 @@ const EMPTY_DELIVERY: DeliveryDetails = {
   notes: '',
 };
 
-type DrawerStep = 'bag' | 'checkout' | 'confirmed';
+type DrawerStep = 'bag' | 'auth' | 'checkout' | 'confirmed';
 
 export function CartDrawer({
   open,
@@ -53,6 +55,7 @@ export function CartDrawer({
   onClose,
   onUpdateQty,
   onClearCart,
+  onAuthenticated,
   onOrderPlaced,
   onTrackOrder,
 }: CartDrawerProps) {
@@ -65,13 +68,25 @@ export function CartDrawer({
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
   const [orderNotice, setOrderNotice] = useState('');
 
+  // Inline checkout auth state (shown only when a guest clicks Proceed to checkout)
+  const [authMode, setAuthMode] = useState<'signup' | 'login'>('signup');
+  const [authName, setAuthName] = useState('');
+  const [authPhone, setAuthPhone] = useState('');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authConfirm, setAuthConfirm] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+
   useEffect(() => {
     if (open && lines.length > 0 && initialStep === 'checkout') {
-      setStep('checkout');
+      setStep(currentUser ? 'checkout' : 'auth');
     } else if (open && step === 'confirmed' && !confirmedOrder) {
       setStep('bag');
+    } else if (open && step === 'auth' && currentUser) {
+      setStep('checkout');
     }
-  }, [open, initialStep]);
+  }, [open, initialStep, currentUser]);
 
   useEffect(() => {
     if (!open || !currentUser) return;
@@ -161,6 +176,58 @@ export function CartDrawer({
     if (fieldErrors[key]) setFieldErrors((prev) => ({ ...prev, [key]: undefined }));
   };
 
+  const handleInlineAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthBusy(true);
+    try {
+      if (authMode === 'signup') {
+        const check = validateRegistrationInput({
+          name: authName,
+          email: authEmail,
+          phone: authPhone,
+          password: authPassword,
+          confirmPassword: authConfirm,
+        });
+        if (!check.valid) {
+          setAuthError(Object.values(check.errors)[0] || 'Check your details.');
+          setAuthBusy(false);
+          return;
+        }
+        const res = await registerCustomer({
+          name: authName,
+          email: authEmail,
+          phone: authPhone,
+          password: authPassword,
+        });
+        onAuthenticated(res.user);
+      } else {
+        const { user } = await loginWithRole({
+          email: authEmail,
+          password: authPassword,
+          role: 'customer',
+        });
+        onAuthenticated(user);
+      }
+      setAuthPassword('');
+      setAuthConfirm('');
+      setStep('checkout');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Could not sign in.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleProceedClick = () => {
+    if (currentUser) {
+      setStep('checkout');
+    } else {
+      setAuthError('');
+      setStep('auth');
+    }
+  };
+
   return (
     <div
       role="dialog"
@@ -176,7 +243,7 @@ export function CartDrawer({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--line)] px-6 py-4">
           <div className="flex items-center gap-3">
-            {step === 'checkout' && (
+            {(step === 'checkout' || step === 'auth') && (
               <button
                 type="button"
                 aria-label="Back to bag"
@@ -188,6 +255,7 @@ export function CartDrawer({
             )}
             <h2 className="font-display text-2xl font-semibold text-[var(--ink-primary)]">
               {step === 'bag' && t.cart.yourBag}
+              {step === 'auth' && (authMode === 'signup' ? 'Sign up to checkout' : 'Login to checkout')}
               {step === 'checkout' && t.cart.checkout}
               {step === 'confirmed' && t.cart.confirmed}
             </h2>
@@ -353,6 +421,131 @@ export function CartDrawer({
                 </div>
               </div>
             )
+          ) : step === 'auth' ? (
+            <form id="bag-auth-form" onSubmit={handleInlineAuthSubmit} className="space-y-4">
+              <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
+                Sign up or log in here to continue placing your Cash on Delivery order. No email verification required.
+              </p>
+
+              <div className="grid grid-cols-2 gap-1 rounded-sm border border-[var(--line)] bg-[var(--bg-subtle)] p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('signup');
+                    setAuthError('');
+                  }}
+                  className={`rounded-[2px] py-2 font-semibold cursor-pointer transition-colors ${
+                    authMode === 'signup'
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  Create account
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('login');
+                    setAuthError('');
+                  }}
+                  className={`rounded-[2px] py-2 font-semibold cursor-pointer transition-colors ${
+                    authMode === 'login'
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  Already have account?
+                </button>
+              </div>
+
+              {authError && (
+                <div className="rounded-sm border border-[var(--danger-line)] bg-[var(--danger-bg)] px-4 py-3 text-xs text-[var(--danger)]">
+                  {authError}
+                </div>
+              )}
+
+              {authMode === 'signup' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="bag-name" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                      Full name *
+                    </label>
+                    <input
+                      id="bag-name"
+                      type="text"
+                      required
+                      value={authName}
+                      onChange={(e) => setAuthName(e.target.value)}
+                      placeholder="Full name"
+                      className="field-input rounded-sm px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="bag-phone" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                      Phone number *
+                    </label>
+                    <input
+                      id="bag-phone"
+                      type="tel"
+                      required
+                      value={authPhone}
+                      onChange={(e) => setAuthPhone(e.target.value)}
+                      placeholder="10-digit mobile"
+                      className="field-input rounded-sm px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="bag-email" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                  Email address *
+                </label>
+                <input
+                  id="bag-email"
+                  type="email"
+                  required
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="field-input rounded-sm px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="bag-pass" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                  Password *
+                </label>
+                <input
+                  id="bag-pass"
+                  type="password"
+                  required
+                  minLength={authMode === 'signup' ? 8 : 1}
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  placeholder={authMode === 'signup' ? 'Min 8 characters' : 'Enter password'}
+                  className="field-input rounded-sm px-3 py-2 text-sm"
+                />
+              </div>
+
+              {authMode === 'signup' && (
+                <div>
+                  <label htmlFor="bag-confirm" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                    Confirm password *
+                  </label>
+                  <input
+                    id="bag-confirm"
+                    type="password"
+                    required
+                    minLength={8}
+                    value={authConfirm}
+                    onChange={(e) => setAuthConfirm(e.target.value)}
+                    placeholder="Repeat password"
+                    className="field-input rounded-sm px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
+            </form>
           ) : (
             <form id="checkout-form" onSubmit={handleSubmitOrder} className="space-y-4">
               {submitError && (
@@ -532,12 +725,25 @@ export function CartDrawer({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setStep('checkout')}
+                  onClick={handleProceedClick}
                   className="gold-button flex-1 rounded-sm py-2.5 text-xs font-semibold cursor-pointer"
                 >
                   {t.cart.proceed}
                 </button>
               </div>
+            ) : step === 'auth' ? (
+              <button
+                type="submit"
+                form="bag-auth-form"
+                disabled={authBusy}
+                className="gold-button w-full rounded-sm py-3 text-xs font-semibold cursor-pointer"
+              >
+                {authBusy
+                  ? 'Please wait…'
+                  : authMode === 'signup'
+                  ? 'Create account & continue to checkout'
+                  : 'Login & continue to checkout'}
+              </button>
             ) : (
               <button
                 type="submit"
