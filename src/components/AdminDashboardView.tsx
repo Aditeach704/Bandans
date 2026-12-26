@@ -37,8 +37,8 @@ import {
   fetchAdminStaff,
   fetchAdminSummary,
   fetchAdminUsers,
+  downloadSalesCsv,
   fetchStaffOrders,
-  getSalesExportUrl,
   markAdminNotificationsRead,
   openSafeEventSource,
   removeProductPhoto,
@@ -479,14 +479,14 @@ export function AdminDashboardView({
               <span>Storefront / Buy</span>
             </button>
           )}
-          <a
-            href={getSalesExportUrl()}
-            download
+          <button
+            type="button"
+            onClick={() => downloadSalesCsv()}
             className="gold-button inline-flex items-center gap-1.5 rounded-sm px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Export Sales CSV</span>
-          </a>
+          </button>
           <button
             type="button"
             onClick={onLogout}
@@ -1007,14 +1007,14 @@ export function AdminDashboardView({
               {orders.length} total order{orders.length === 1 ? '' : 's'} · Synced live with Staff
               Panel · Cash on Delivery only.
             </p>
-            <a
-              href={getSalesExportUrl()}
-              download
+            <button
+              type="button"
+              onClick={() => downloadSalesCsv()}
               className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3.5 py-2 text-xs font-medium cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Export Sales CSV</span>
-            </a>
+            </button>
           </div>
           {orders.length === 0 ? (
             <div className="surface-card rounded-sm p-12 text-center text-sm text-[#c4b2b5]">

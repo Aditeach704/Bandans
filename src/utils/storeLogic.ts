@@ -352,3 +352,17 @@ export function getProductPalette(id: string, category: ProductCategory): Produc
   if (category === 'puja') return presets['puja-chona'];
   return presets.unique;
 }
+
+export function generateOrderId(): string {
+  const ts = Date.now().toString(36).toUpperCase();
+  const bytes = new Uint8Array(3);
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const rand = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+  return `BND-${ts}-${rand}`;
+}
