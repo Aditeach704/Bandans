@@ -1,15 +1,28 @@
+import { useRef, useState } from 'react';
+import { ShieldCheck, UserCheck } from 'lucide-react';
 import { BRAND_INFO } from '../data/seedCatalog';
 import type { AppView, LanguageCode, UserProfile } from '../types';
 import { TRANSLATIONS } from '../utils/i18n';
 
 interface FooterProps {
   onNavigate: (view: AppView) => void;
+  onOpenStaffLogin?: () => void;
+  onOpenAdminLogin?: () => void;
   currentUser?: UserProfile | null;
   lang: LanguageCode;
 }
 
-export function Footer({ onNavigate, currentUser, lang }: FooterProps) {
+export function Footer({
+  onNavigate,
+  onOpenStaffLogin,
+  onOpenAdminLogin,
+  currentUser,
+  lang,
+}: FooterProps) {
   const t = TRANSLATIONS[lang];
+  const [hiddenOpen, setHiddenOpen] = useState(false);
+  const clickRef = useRef<{ count: number; timer: number | null }>({ count: 0, timer: null });
+
   const portalTarget: AppView | null = currentUser
     ? currentUser.role === 'admin'
       ? 'admin'
@@ -23,6 +36,24 @@ export function Footer({ onNavigate, currentUser, lang }: FooterProps) {
       : currentUser?.role === 'staff'
       ? t.nav.staff
       : t.nav.account;
+
+  const handleSecretTap = () => {
+    const state = clickRef.current;
+    state.count += 1;
+    if (state.timer !== null) {
+      window.clearTimeout(state.timer);
+    }
+    if (state.count >= 3) {
+      state.count = 0;
+      state.timer = null;
+      setHiddenOpen((prev) => !prev);
+      return;
+    }
+    state.timer = window.setTimeout(() => {
+      state.count = 0;
+      state.timer = null;
+    }, 900);
+  };
 
   return (
     <footer className="app-footer">
@@ -62,13 +93,48 @@ export function Footer({ onNavigate, currentUser, lang }: FooterProps) {
         </div>
 
         <div className="mt-10 flex flex-col gap-2 border-t border-[var(--line)] pt-6 text-xs text-[var(--ink-muted)] sm:flex-row sm:items-center sm:justify-between">
-          <span>
+          <span
+            onClick={handleSecretTap}
+            className="select-none cursor-default"
+          >
             © {new Date().getFullYear()} {BRAND_INFO.name}. {t.hero.metaLine}.
           </span>
           <span>
             {BRAND_INFO.devCredit} · {BRAND_INFO.devPhone}
           </span>
         </div>
+
+        {hiddenOpen && (
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--line)] pt-4 animate-fade-in">
+            <span className="mr-auto text-[11px] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+              Team Access
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setHiddenOpen(false);
+                if (onOpenStaffLogin) onOpenStaffLogin();
+                else onNavigate('staff');
+              }}
+              className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3.5 py-2 text-xs font-medium cursor-pointer"
+            >
+              <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Staff Login</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setHiddenOpen(false);
+                if (onOpenAdminLogin) onOpenAdminLogin();
+                else onNavigate('admin');
+              }}
+              className="gold-button inline-flex items-center gap-1.5 rounded-sm px-3.5 py-2 text-xs font-medium cursor-pointer"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Admin Login</span>
+            </button>
+          </div>
+        )}
       </div>
     </footer>
   );
