@@ -1,0 +1,352 @@
+import type {
+  CartItem,
+  DeliveryDetails,
+  HydratedCartLine,
+  OrderMode,
+  Product,
+  ProductCategory,
+  WholesaleTier,
+} from '../types';
+
+export const FREE_SHIPPING_THRESHOLD = 499;
+export const FLAT_SHIPPING_FEE = 40;
+export const MAX_QTY_PER_ITEM = 50;
+export const LOW_STOCK_THRESHOLD = 20;
+
+export const WHOLESALE_TIERS: WholesaleTier[] = [];
+
+export function formatINR(amount: number): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: safe % 1 === 0 ? 0 : 2,
+  }).format(safe);
+}
+
+export function getAllowedPrices(product: Product): number[] {
+  if (Array.isArray(product.priceOptions) && product.priceOptions.length > 0) {
+    return [...product.priceOptions].sort((a, b) => a - b);
+  }
+  return [Number(product.price)];
+}
+
+export function formatProductPriceDisplay(product: Product): string {
+  const opts = getAllowedPrices(product);
+  if (opts.length <= 1) return formatINR(opts[0]);
+  return `${formatINR(opts[0])} – ${formatINR(opts[opts.length - 1])}`;
+}
+
+export function getWholesaleDiscountPercent(_quantity: number): number {
+  return 0;
+}
+
+export function calculateLinePricing(baseUnitPrice: number, quantity: number): {
+  baseUnitPrice: number;
+  unitPrice: number;
+  discountPercent: number;
+  rawLineTotal: number;
+  savings: number;
+  lineTotal: number;
+} {
+  const safeBase = Math.max(0, Number(baseUnitPrice) || 0);
+  const qty = clampQuantity(quantity);
+  const rawLineTotal = Math.round(safeBase * qty * 100) / 100;
+  return {
+    baseUnitPrice: safeBase,
+    unitPrice: safeBase,
+    discountPercent: 0,
+    rawLineTotal,
+    savings: 0,
+    lineTotal: rawLineTotal,
+  };
+}
+
+export function detectOrderMode(_lines: { quantity: number }[]): OrderMode {
+  return 'retail';
+}
+
+export function getLowStockSummary(
+  products: Product[],
+  threshold = LOW_STOCK_THRESHOLD
+): {
+  outOfStock: Product[];
+  lowStock: Product[];
+} {
+  const safeThreshold = Math.max(1, Math.floor(Number(threshold) || LOW_STOCK_THRESHOLD));
+  const outOfStock = products.filter((p) => p.stock <= 0);
+  const lowStock = products.filter((p) => p.stock > 0 && p.stock <= safeThreshold);
+  return { outOfStock, lowStock };
+}
+
+export function csvEscape(value: unknown): string {
+  let str = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function makeCartLineKey(productId: string, unitPrice?: number): string {
+  return unitPrice !== undefined ? `${productId}::${unitPrice}` : productId;
+}
+
+export function slugifyProductId(input: string): string {
+  return String(input || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function clampQuantity(value: number): number {
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(MAX_QTY_PER_ITEM, n);
+}
+
+export function filterProducts(
+  products: Product[],
+  category: ProductCategory | 'all',
+  query: string
+): Product[] {
+  const needle = query.trim().toLowerCase();
+  return products.filter((product) => {
+    const matchesCategory = category === 'all' || product.category === category;
+    if (!matchesCategory) return false;
+    if (!needle) return true;
+    const haystack = `${product.name} ${product.description} ${product.category} ${product.pack}`.toLowerCase();
+    return haystack.includes(needle);
+  });
+}
+
+export function upsertCartItem(
+  cart: CartItem[],
+  productId: string,
+  delta: number,
+  unitPrice?: number
+): CartItem[] {
+  const key = makeCartLineKey(productId, unitPrice);
+  const existing = cart.find((item) => makeCartLineKey(item.productId, item.unitPrice) === key);
+  if (!existing) {
+    if (delta <= 0) return cart;
+    return [...cart, { productId, unitPrice, quantity: clampQuantity(delta) }];
+  }
+  const nextQty = existing.quantity + delta;
+  if (nextQty <= 0) {
+    return cart.filter((item) => makeCartLineKey(item.productId, item.unitPrice) !== key);
+  }
+  return cart.map((item) =>
+    makeCartLineKey(item.productId, item.unitPrice) === key
+      ? { ...item, quantity: clampQuantity(nextQty) }
+      : item
+  );
+}
+
+export function setCartItemQuantity(
+  cart: CartItem[],
+  productId: string,
+  quantity: number,
+  unitPrice?: number
+): CartItem[] {
+  const key = makeCartLineKey(productId, unitPrice);
+  if (quantity <= 0) {
+    return cart.filter((item) => makeCartLineKey(item.productId, item.unitPrice) !== key);
+  }
+  const clamped = clampQuantity(quantity);
+  const exists = cart.some((item) => makeCartLineKey(item.productId, item.unitPrice) === key);
+  if (!exists) {
+    return [...cart, { productId, unitPrice, quantity: clamped }];
+  }
+  return cart.map((item) =>
+    makeCartLineKey(item.productId, item.unitPrice) === key
+      ? { ...item, quantity: clamped }
+      : item
+  );
+}
+
+export function hydrateCart(cart: CartItem[], products: Product[]): HydratedCartLine[] {
+  const map = new Map(products.map((p) => [p.id, p]));
+  const lines: HydratedCartLine[] = [];
+  for (const item of cart) {
+    const product = map.get(item.productId);
+    if (!product) continue;
+    const allowed = getAllowedPrices(product);
+    const baseUnitPrice =
+      item.unitPrice !== undefined && allowed.includes(Number(item.unitPrice))
+        ? Number(item.unitPrice)
+        : allowed[0];
+    const quantity = clampQuantity(item.quantity);
+    const pricing = calculateLinePricing(baseUnitPrice, quantity);
+    lines.push({
+      lineKey: makeCartLineKey(product.id, item.unitPrice ?? baseUnitPrice),
+      product,
+      baseUnitPrice: pricing.baseUnitPrice,
+      unitPrice: pricing.unitPrice,
+      discountPercent: pricing.discountPercent,
+      quantity,
+      rawLineTotal: pricing.rawLineTotal,
+      savings: pricing.savings,
+      lineTotal: pricing.lineTotal,
+    });
+  }
+  return lines;
+}
+
+export function calculateTotals(
+  lines: { lineTotal: number; rawLineTotal?: number; savings?: number }[]
+): {
+  rawSubtotal: number;
+  bulkDiscount: number;
+  subtotal: number;
+  shipping: number;
+  total: number;
+  amountToFreeShipping: number;
+  freeShippingProgress: number;
+} {
+  const subtotal = Math.round(
+    lines.reduce((sum, line) => sum + Math.max(0, line.lineTotal), 0) * 100
+  ) / 100;
+  const rawSubtotal = Math.round(
+    lines.reduce(
+      (sum, line) => sum + Math.max(0, line.rawLineTotal ?? line.lineTotal),
+      0
+    ) * 100
+  ) / 100;
+  const bulkDiscount = Math.max(0, Math.round((rawSubtotal - subtotal) * 100) / 100);
+  const shipping = subtotal === 0 || subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : FLAT_SHIPPING_FEE;
+  const amountToFreeShipping = Math.max(0, Math.round((FREE_SHIPPING_THRESHOLD - subtotal) * 100) / 100);
+  const freeShippingProgress = Math.min(100, Math.round((subtotal / FREE_SHIPPING_THRESHOLD) * 100));
+  return {
+    rawSubtotal,
+    bulkDiscount,
+    subtotal,
+    shipping,
+    total: Math.round((subtotal + shipping) * 100) / 100,
+    amountToFreeShipping,
+    freeShippingProgress,
+  };
+}
+
+export function getCartCount(cart: CartItem[]): number {
+  return cart.reduce((sum, item) => sum + clampQuantity(item.quantity), 0);
+}
+
+export function validateDeliveryDetails(details: DeliveryDetails): {
+  valid: boolean;
+  errors: Partial<Record<keyof DeliveryDetails, string>>;
+} {
+  const errors: Partial<Record<keyof DeliveryDetails, string>> = {};
+  if (details.recipient.trim().length < 2) {
+    errors.recipient = 'Enter the recipient full name.';
+  }
+  const phoneDigits = details.phone.replace(/\D/g, '');
+  if (phoneDigits.length < 10 || phoneDigits.length > 13) {
+    errors.phone = 'Enter a valid 10-digit phone number.';
+  }
+  if (details.address.trim().length < 6) {
+    errors.address = 'Enter the complete street address.';
+  }
+  if (details.city.trim().length < 2) {
+    errors.city = 'Enter a city or town name.';
+  }
+  if (details.state.trim().length < 2) {
+    errors.state = 'Enter a state name.';
+  }
+  if (!/^[0-9]{6}$/.test(details.pin.trim())) {
+    errors.pin = 'Enter a valid 6-digit PIN code.';
+  }
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+export function validateRegistrationInput(input: {
+  name: string;
+  email: string;
+  phone: string;
+  password: string;
+  confirmPassword: string;
+}): {
+  valid: boolean;
+  errors: Partial<Record<'name' | 'email' | 'phone' | 'password' | 'confirmPassword', string>>;
+} {
+  const errors: Partial<Record<'name' | 'email' | 'phone' | 'password' | 'confirmPassword', string>> = {};
+  if (input.name.trim().length < 2) {
+    errors.name = 'Enter your full name (at least 2 characters).';
+  }
+  const email = input.email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    errors.email = 'Enter a valid email address.';
+  }
+  const phoneDigits = input.phone.replace(/\D/g, '');
+  if (phoneDigits.length < 10 || phoneDigits.length > 13) {
+    errors.phone = 'Enter a valid 10-digit phone number.';
+  }
+  if (input.password.length < 8) {
+    errors.password = 'Password must be at least 8 characters long.';
+  }
+  if (input.password !== input.confirmPassword) {
+    errors.confirmPassword = 'Passwords do not match.';
+  }
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+export function buildGoogleMapsUrl(delivery: DeliveryDetails): string {
+  const query = [delivery.address, delivery.city, delivery.state, delivery.pin]
+    .filter(Boolean)
+    .join(', ');
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
+
+export function getCategoryLabel(category: ProductCategory): string {
+  switch (category) {
+    case 'agarbatti':
+      return 'Agarbatti';
+    case 'dhoop':
+      return 'Dhoop';
+    case 'dhuno':
+      return 'Dhuno';
+    case 'puja':
+      return 'Puja Essentials';
+  }
+}
+
+export interface ProductVisualPalette {
+  bgFrom: string;
+  bgTo: string;
+  accent: string;
+  motif: 'smoke' | 'sticks' | 'cones' | 'lotus' | 'flame';
+}
+
+export function getProductPalette(id: string, category: ProductCategory): ProductVisualPalette {
+  const presets: Record<string, ProductVisualPalette> = {
+    'yellow-pack': { bgFrom: '#453512', bgTo: '#1f1608', accent: '#f0cf70', motif: 'sticks' },
+    'pink-pack': { bgFrom: '#471d36', bgTo: '#210b18', accent: '#f2a7cf', motif: 'sticks' },
+    dhuno: { bgFrom: '#3d1a14', bgTo: '#1f0b0b', accent: '#e4b768', motif: 'smoke' },
+    unique: { bgFrom: '#311226', bgTo: '#1a0814', accent: '#d9b875', motif: 'sticks' },
+    'lendi-hybrid': { bgFrom: '#2c1816', bgTo: '#170c0b', accent: '#d7a96f', motif: 'sticks' },
+    anjali: { bgFrom: '#3a1420', bgTo: '#1b080e', accent: '#e8c488', motif: 'lotus' },
+    'hasi-khusi': { bgFrom: '#381e12', bgTo: '#1d0d08', accent: '#ebb86b', motif: 'flame' },
+    'sukh-samriddhi': { bgFrom: '#2f1911', bgTo: '#190a07', accent: '#e2ba70', motif: 'lotus' },
+    red: { bgFrom: '#45121a', bgTo: '#21070c', accent: '#e4aa75', motif: 'sticks' },
+    white: { bgFrom: '#362e31', bgTo: '#1e1619', accent: '#efe4d0', motif: 'smoke' },
+    'pujar-chona': { bgFrom: '#3a1622', bgTo: '#1d0911', accent: '#e6c278', motif: 'flame' },
+    fantasy: { bgFrom: '#2e142a', bgTo: '#170815', accent: '#dfb97d', motif: 'smoke' },
+    'normal-dhoop': { bgFrom: '#2c1a15', bgTo: '#160c0a', accent: '#d8ab69', motif: 'cones' },
+    height: { bgFrom: '#261420', bgTo: '#140811', accent: '#d9b875', motif: 'sticks' },
+    'puja-chona': { bgFrom: '#3a141d', bgTo: '#1b070c', accent: '#e3bb72', motif: 'flame' },
+  };
+  if (presets[id]) return presets[id];
+  if (category === 'dhuno') return presets.dhuno;
+  if (category === 'dhoop') return presets['normal-dhoop'];
+  if (category === 'puja') return presets['puja-chona'];
+  return presets.unique;
+}

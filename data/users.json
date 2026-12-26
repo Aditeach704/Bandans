@@ -1,0 +1,41 @@
+[
+  {
+    "id": "ADM-C8095454",
+    "name": "Store Owner",
+    "email": "madanmohan ghatak173@gmail.com",
+    "phone": "",
+    "role": "admin",
+    "verified": true,
+    "active": true,
+    "envManaged": true,
+    "passwordHash": "ec67bb22a2ddf24778264f4d1e571b29:baf1233170021266905d911322ef9d3ddd5199d8f29c3dbef5dc01623bcfc0ae88c943c54b845a26642d0a93c4bc68b2dd307e4d8bd26c9dcf230cb712cf9cde",
+    "createdAt": "2026-12-26T08:33:33.650Z",
+    "updatedAt": "2026-12-26T08:33:33.650Z"
+  },
+  {
+    "id": "STF-B99FA527",
+    "name": "Store Staff",
+    "email": "bandanasugandhiagarbatti@gmail.com",
+    "phone": "",
+    "role": "staff",
+    "verified": true,
+    "active": true,
+    "envManaged": true,
+    "passwordHash": "f411e57590b7532daab4258a4f7c50ac:f03a11ebadc08a0c23836af95a44819cc2dae586e42808da9300e8448bae4e5cad7d7055e72d32cf326976c31723e3c8d7ee6d289a1138fd6c6f80d8b1d7bbd1",
+    "createdAt": "2026-12-26T08:33:33.715Z",
+    "updatedAt": "2026-12-26T08:33:33.715Z"
+  },
+  {
+    "id": "ADM-D7BBD0C9",
+    "name": "Store Owner",
+    "email": "madanmohanghatak173@gmail.com",
+    "phone": "",
+    "role": "admin",
+    "verified": true,
+    "active": true,
+    "envManaged": true,
+    "passwordHash": "3547e5610d5a957596c4a05cbfc3178e:3268ec0177cb0f6ddc3d09986539a4811b8528ee8a1716b1cb3ae9d16e4829e97d841b602eac7e6ae0956a5e6317b1ffe7f4523442777cecfcc31edf57a900f2",
+    "createdAt": "2026-12-26T08:42:34.908Z",
+    "updatedAt": "2026-12-26T08:42:34.908Z"
+  }
+]

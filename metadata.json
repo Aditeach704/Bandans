@@ -1,0 +1,6 @@
+{
+  "name": "Bandana Agarbatti",
+  "description": "Heritage incense, dhoop, dhuno, and puja essentials storefront established in 1994 by Madan Mohan Ghatak, featuring online ordering, tracking, and product photo management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

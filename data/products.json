@@ -1,0 +1,102 @@
+[
+  {
+    "id": "yellow-pack",
+    "name": "Yellow Pack (হলুদ প্যাকেট)",
+    "category": "dhoop",
+    "price": 10,
+    "priceOptions": [
+      10,
+      20,
+      30,
+      50
+    ],
+    "pack": "Per piece",
+    "description": "Bandana's® Sugandhi Dhoop in the signature yellow wrapper. Available in ₹10, ₹20, ₹30, and ₹50 per piece.",
+    "image": "/images/products/yellow-pack.jpg",
+    "stock": 100
+  },
+  {
+    "id": "pink-pack",
+    "name": "Pink Pack (পিঙ্ক প্যাকেট)",
+    "category": "dhuno",
+    "price": 10,
+    "pack": "Per piece",
+    "description": "Bandana's® aromatic pink pack incense sticks. Sold at ₹10 per piece for everyday worship.",
+    "image": "/images/products/pink-pack.jpg",
+    "stock": 100
+  },
+  {
+    "id": "red",
+    "name": "Red Pack (লাল প্যাকেট)",
+    "category": "agarbatti",
+    "price": 10,
+    "priceOptions": [
+      10,
+      20
+    ],
+    "pack": "Per piece",
+    "description": "Classic Bandana's® incense sticks in the red wrapper. Available in ₹10 and ₹20 per piece.",
+    "image": "/images/products/red-pack.jpg",
+    "stock": 100
+  },
+  {
+    "id": "white",
+    "name": "White Pack (সাদা প্যাকেট)",
+    "category": "agarbatti",
+    "price": 5,
+    "pack": "Per piece",
+    "description": "Everyday white paper-wrapped incense roll. Sold at ₹5 per piece for daily prayers.",
+    "image": "/images/products/white-pack.jpg",
+    "stock": 100
+  },
+  {
+    "id": "fantasy",
+    "name": "Fantacy (ফ্যান্টাসি)",
+    "category": "agarbatti",
+    "price": 40,
+    "pack": "Per piece",
+    "description": "Bandana's® Fantacy premium incense sticks with a rich, lingering aroma. Sold at ₹40 per piece.",
+    "image": "/images/products/fantasy.jpg",
+    "stock": 100
+  },
+  {
+    "id": "puja-chona",
+    "name": "Pujaarchana (পূজা অর্চনা)",
+    "category": "puja",
+    "price": 20,
+    "pack": "Per piece",
+    "description": "Bandana's® 5 in 1 Pujaarchana agarbatti box crafted for daily worship and auspicious rituals. ₹20 per piece.",
+    "image": "/images/products/puja-chona.jpg",
+    "stock": 100
+  },
+  {
+    "id": "unique",
+    "name": "Unique (ইউনিক)",
+    "category": "agarbatti",
+    "price": 5,
+    "pack": "Per piece",
+    "description": "Bandana's® Unique incense sticks for lasting household fragrance. Sold at ₹5 per piece.",
+    "image": "/images/products/unique.png",
+    "stock": 100
+  },
+  {
+    "id": "hasi-khusi",
+    "name": "Hasi Khusi (হাসি খুশি)",
+    "category": "agarbatti",
+    "price": 10,
+    "pack": "Per piece",
+    "description": "Bandana's® Hasi Khusi Special Agarbatti for everyday worship and fresh home fragrance. Sold at ₹10 per piece.",
+    "image": "/assets/aistudio/Hasi_Khusi_df813733.jpg",
+    "stock": 100
+  },
+  {
+    "id": "sukh-samriddhi",
+    "name": "Sukh Samriddhi (সুখ সমৃদ্ধি)",
+    "category": "agarbatti",
+    "price": 20,
+    "pack": "Per piece",
+    "description": "Bandana's® Sukh Samridhi 5 in 1 premium incense sticks for home rituals and prayers. Sold at ₹20 per piece.",
+    "image": "/images/products/sukh-samriddhi.png",
+    "stock": 100
+  }
+]
