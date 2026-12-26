@@ -26,18 +26,70 @@ async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
       ...(options?.headers || {}),
     },
   });
-  const payload = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  const contentType = res.headers.get('content-type') || '';
+  const isJson = contentType.toLowerCase().includes('application/json');
+  const payload = (isJson ? await res.json().catch(() => ({})) : {}) as { error?: string } & T;
   if (!res.ok) {
     throw new Error(payload.error || `Request failed (${res.status}).`);
   }
+  if (!isJson) {
+    throw new Error(
+      'Backend API server is not running at this URL. Deploy with Node (server.ts) to enable live data and login.'
+    );
+  }
   return payload;
+}
+
+/**
+ * Probes an SSE endpoint's Content-Type before opening EventSource so static
+ * SPA fallbacks returning text/html do not trigger browser MIME-type console errors.
+ */
+export function openSafeEventSource(
+  url: string,
+  listeners: Record<string, (event: MessageEvent) => void>
+): () => void {
+  if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
+    return () => {};
+  }
+  let cancelled = false;
+  let source: EventSource | null = null;
+  const probe = new AbortController();
+
+  fetch(url, {
+    credentials: 'include',
+    headers: { Accept: 'text/event-stream' },
+    signal: probe.signal,
+  })
+    .then((res) => {
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      probe.abort();
+      if (cancelled || !res.ok || !contentType.includes('text/event-stream')) {
+        return;
+      }
+      source = new EventSource(url);
+      for (const [eventName, handler] of Object.entries(listeners)) {
+        source.addEventListener(eventName, handler as EventListener);
+      }
+    })
+    .catch(() => {
+      // Ignore abort or offline backend errors.
+    });
+
+  return () => {
+    cancelled = true;
+    probe.abort();
+    if (source) {
+      source.close();
+      source = null;
+    }
+  };
 }
 
 // ---------- Products ----------
 
 export async function fetchProducts(): Promise<Product[]> {
-  const data = await requestJson<{ products: Product[] }>('/api/products');
-  return data.products;
+  const data = await requestJson<{ products?: Product[] }>('/api/products');
+  return Array.isArray(data.products) ? data.products : [];
 }
 
 export async function saveProduct(input: {
@@ -205,8 +257,8 @@ export async function logoutSession(): Promise<void> {
 // ---------- Account / Profile ----------
 
 export async function fetchMyOrders(): Promise<Order[]> {
-  const data = await requestJson<{ orders: Order[] }>('/api/account/orders');
-  return data.orders;
+  const data = await requestJson<{ orders?: Order[] }>('/api/account/orders');
+  return Array.isArray(data.orders) ? data.orders : [];
 }
 
 export async function updateMyProfile(input: {
@@ -238,18 +290,18 @@ export async function fetchStaffSummary(): Promise<StaffSummary> {
 }
 
 export async function fetchStaffOrders(): Promise<Order[]> {
-  const data = await requestJson<{ orders: Order[] }>('/api/staff/orders');
-  return data.orders;
+  const data = await requestJson<{ orders?: Order[] }>('/api/staff/orders');
+  return Array.isArray(data.orders) ? data.orders : [];
 }
 
 export async function fetchStaffInventory(): Promise<Product[]> {
-  const data = await requestJson<{ products: Product[] }>('/api/staff/inventory');
-  return data.products;
+  const data = await requestJson<{ products?: Product[] }>('/api/staff/inventory');
+  return Array.isArray(data.products) ? data.products : [];
 }
 
 export async function fetchStaffCustomers(): Promise<AdminUserRow[]> {
-  const data = await requestJson<{ customers: AdminUserRow[] }>('/api/staff/customers');
-  return data.customers;
+  const data = await requestJson<{ customers?: AdminUserRow[] }>('/api/staff/customers');
+  return Array.isArray(data.customers) ? data.customers : [];
 }
 
 export async function updateStaffOrder(
@@ -277,13 +329,13 @@ export async function fetchAdminSummary(): Promise<AdminSummary> {
 }
 
 export async function fetchAdminUsers(): Promise<AdminUserRow[]> {
-  const data = await requestJson<{ users: AdminUserRow[] }>('/api/admin/users');
-  return data.users;
+  const data = await requestJson<{ users?: AdminUserRow[] }>('/api/admin/users');
+  return Array.isArray(data.users) ? data.users : [];
 }
 
 export async function fetchAdminStaff(): Promise<UserProfile[]> {
-  const data = await requestJson<{ staff: UserProfile[] }>('/api/admin/staff');
-  return data.staff;
+  const data = await requestJson<{ staff?: UserProfile[] }>('/api/admin/staff');
+  return Array.isArray(data.staff) ? data.staff : [];
 }
 
 export async function fetchAdminSettings(): Promise<AdminSettings> {
@@ -330,8 +382,8 @@ export async function deleteAdminOrder(orderId: string): Promise<void> {
 
 export async function fetchReviews(productId?: string): Promise<import('../types').Review[]> {
   const qs = productId ? `?productId=${encodeURIComponent(productId)}` : '';
-  const data = await requestJson<{ reviews: import('../types').Review[] }>(`/api/reviews${qs}`);
-  return data.reviews;
+  const data = await requestJson<{ reviews?: import('../types').Review[] }>(`/api/reviews${qs}`);
+  return Array.isArray(data.reviews) ? data.reviews : [];
 }
 
 export async function submitReview(input: {
@@ -364,7 +416,14 @@ export async function fetchAdminNotifications(): Promise<{
   notifications: import('../types').AdminNotification[];
   unreadCount: number;
 }> {
-  return requestJson('/api/admin/notifications');
+  const data = await requestJson<{
+    notifications?: import('../types').AdminNotification[];
+    unreadCount?: number;
+  }>('/api/admin/notifications');
+  return {
+    notifications: Array.isArray(data.notifications) ? data.notifications : [],
+    unreadCount: typeof data.unreadCount === 'number' ? data.unreadCount : 0,
+  };
 }
 
 export async function markAdminNotificationsRead(): Promise<void> {

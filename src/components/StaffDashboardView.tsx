@@ -26,6 +26,7 @@ import {
   fetchStaffInventory,
   fetchStaffOrders,
   fetchStaffSummary,
+  openSafeEventSource,
   updateStaffOrder,
 } from '../utils/api';
 import {
@@ -111,12 +112,10 @@ export function StaffDashboardView({
     loadAll();
 
     // Live order updates (shows orders placed by customers OR Admin immediately)
-    let orderSource: EventSource | null = null;
-    try {
-      orderSource = new EventSource('/api/orders/stream');
-      orderSource.addEventListener('order:created', (event) => {
+    return openSafeEventSource('/api/orders/stream', {
+      'order:created': (event) => {
         try {
-          const payload = JSON.parse((event as MessageEvent).data) as { order?: Order };
+          const payload = JSON.parse(event.data) as { order?: Order };
           const incoming = payload.order;
           if (!incoming) return;
           setOrders((prev) => (prev.some((o) => o.id === incoming.id) ? prev : [incoming, ...prev]));
@@ -132,10 +131,10 @@ export function StaffDashboardView({
         } catch {
           // Ignore malformed event.
         }
-      });
-      orderSource.addEventListener('order:updated', (event) => {
+      },
+      'order:updated': (event) => {
         try {
-          const payload = JSON.parse((event as MessageEvent).data) as { order?: Order };
+          const payload = JSON.parse(event.data) as { order?: Order };
           const incoming = payload.order;
           if (!incoming) return;
           setOrders((prev) => prev.map((o) => (o.id === incoming.id ? incoming : o)));
@@ -150,14 +149,8 @@ export function StaffDashboardView({
         } catch {
           // Ignore malformed event.
         }
-      });
-    } catch {
-      // EventSource unsupported.
-    }
-
-    return () => {
-      orderSource?.close();
-    };
+      },
+    });
   }, []);
 
   const filteredOrders = useMemo(() => {

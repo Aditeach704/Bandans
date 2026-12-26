@@ -40,6 +40,7 @@ import {
   fetchStaffOrders,
   getSalesExportUrl,
   markAdminNotificationsRead,
+  openSafeEventSource,
   removeProductPhoto,
   saveProduct,
   setStaffActive,
@@ -177,15 +178,10 @@ export function AdminDashboardView({
     refreshDashboard();
 
     // Live SSE subscription for Admin notifications & order sync
-    let notifSource: EventSource | null = null;
-    let orderSource: EventSource | null = null;
-    try {
-      notifSource = new EventSource('/api/admin/notifications/stream');
-      notifSource.addEventListener('notification:created', (event) => {
+    const closeNotifs = openSafeEventSource('/api/admin/notifications/stream', {
+      'notification:created': (event) => {
         try {
-          const payload = JSON.parse((event as MessageEvent).data) as {
-            notification?: AdminNotification;
-          };
+          const payload = JSON.parse(event.data) as { notification?: AdminNotification };
           const note = payload.notification;
           if (!note) return;
           setNotifications((prev) => (prev.some((n) => n.id === note.id) ? prev : [note, ...prev]));
@@ -194,12 +190,13 @@ export function AdminDashboardView({
         } catch {
           // Ignore malformed event.
         }
-      });
+      },
+    });
 
-      orderSource = new EventSource('/api/orders/stream');
-      orderSource.addEventListener('order:created', (event) => {
+    const closeOrders = openSafeEventSource('/api/orders/stream', {
+      'order:created': (event) => {
         try {
-          const payload = JSON.parse((event as MessageEvent).data) as { order?: Order };
+          const payload = JSON.parse(event.data) as { order?: Order };
           const incoming = payload.order;
           if (!incoming) return;
           setOrders((prev) => (prev.some((o) => o.id === incoming.id) ? prev : [incoming, ...prev]));
@@ -214,10 +211,10 @@ export function AdminDashboardView({
         } catch {
           // Ignore malformed event.
         }
-      });
-      orderSource.addEventListener('order:updated', (event) => {
+      },
+      'order:updated': (event) => {
         try {
-          const payload = JSON.parse((event as MessageEvent).data) as { order?: Order };
+          const payload = JSON.parse(event.data) as { order?: Order };
           const incoming = payload.order;
           if (!incoming) return;
           setOrders((prev) => prev.map((o) => (o.id === incoming.id ? incoming : o)));
@@ -232,14 +229,12 @@ export function AdminDashboardView({
         } catch {
           // Ignore malformed event.
         }
-      });
-    } catch {
-      // EventSource unsupported.
-    }
+      },
+    });
 
     return () => {
-      notifSource?.close();
-      orderSource?.close();
+      closeNotifs();
+      closeOrders();
     };
   }, []);
 

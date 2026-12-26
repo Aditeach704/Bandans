@@ -69,21 +69,24 @@ export function HomeView({
   const [selectedPrices, setSelectedPrices] = useState<Record<string, number>>({});
   const catalogRef = useRef<HTMLElement>(null);
 
+  const safeProducts = Array.isArray(products) ? products : [];
+  const safeReviews = Array.isArray(reviews) ? reviews : [];
+
   const filtered = useMemo(
-    () => filterProducts(products, category, query),
-    [products, category, query]
+    () => filterProducts(safeProducts, category, query),
+    [safeProducts, category, query]
   );
 
   const ratingByProduct = useMemo(() => {
     const map = new Map<string, { sum: number; count: number }>();
-    for (const r of reviews) {
+    for (const r of safeReviews) {
       const prev = map.get(r.productId) || { sum: 0, count: 0 };
       prev.sum += r.rating;
       prev.count += 1;
       map.set(r.productId, prev);
     }
     return map;
-  }, [reviews]);
+  }, [safeReviews]);
 
   const scrollToCatalog = (nextCategory?: ProductCategory | 'all') => {
     if (nextCategory) setCategory(nextCategory);

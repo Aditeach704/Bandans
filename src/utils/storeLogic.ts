@@ -169,9 +169,11 @@ export function setCartItemQuantity(
 }
 
 export function hydrateCart(cart: CartItem[], products: Product[]): HydratedCartLine[] {
-  const map = new Map(products.map((p) => [p.id, p]));
+  const safeCart = Array.isArray(cart) ? cart : [];
+  const safeProducts = Array.isArray(products) ? products : [];
+  const map = new Map(safeProducts.map((p) => [p.id, p]));
   const lines: HydratedCartLine[] = [];
-  for (const item of cart) {
+  for (const item of safeCart) {
     const product = map.get(item.productId);
     if (!product) continue;
     const allowed = getAllowedPrices(product);

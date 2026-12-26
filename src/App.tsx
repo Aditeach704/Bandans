@@ -10,7 +10,7 @@ import type {
   UserProfile,
   UserRole,
 } from './types';
-import { fetchMe, fetchProducts, fetchReviews, logoutSession } from './utils/api';
+import { fetchMe, fetchProducts, fetchReviews, logoutSession, openSafeEventSource } from './utils/api';
 import { getCartCount, hydrateCart, setCartItemQuantity, upsertCartItem } from './utils/storeLogic';
 import { Header } from './components/Header';
 import { Footer } from './components/Footer';
@@ -106,9 +106,9 @@ export default function App() {
     Promise.all([fetchProducts(), fetchMe(), fetchReviews().catch(() => [] as Review[])])
       .then(([list, me, revList]) => {
         if (!active) return;
-        setProducts(list);
+        setProducts(Array.isArray(list) ? list : []);
         setCurrentUser(me);
-        setReviews(revList);
+        setReviews(Array.isArray(revList) ? revList : []);
         setLoadError('');
       })
       .catch((err) => {
@@ -126,14 +126,12 @@ export default function App() {
     };
   }, []);
 
-  // Real-time customer reviews via Server-Sent Events
+  // Real-time customer reviews via Server-Sent Events (probes Content-Type first)
   useEffect(() => {
-    let source: EventSource | null = null;
-    try {
-      source = new EventSource('/api/reviews/stream');
-      source.addEventListener('review:created', (event) => {
+    return openSafeEventSource('/api/reviews/stream', {
+      'review:created': (event) => {
         try {
-          const payload = JSON.parse((event as MessageEvent).data) as { review?: Review };
+          const payload = JSON.parse(event.data) as { review?: Review };
           if (!payload.review) return;
           const incoming = payload.review;
           setReviews((prev) =>
@@ -142,22 +140,17 @@ export default function App() {
         } catch {
           // Ignore malformed SSE payloads.
         }
-      });
-      source.addEventListener('review:deleted', (event) => {
+      },
+      'review:deleted': (event) => {
         try {
-          const payload = JSON.parse((event as MessageEvent).data) as { id?: string };
+          const payload = JSON.parse(event.data) as { id?: string };
           if (!payload.id) return;
           setReviews((prev) => prev.filter((r) => r.id !== payload.id));
         } catch {
           // Ignore malformed SSE payloads.
         }
-      });
-    } catch {
-      // EventSource unsupported or unavailable.
-    }
-    return () => {
-      if (source) source.close();
-    };
+      },
+    });
   }, []);
 
   useEffect(() => {
