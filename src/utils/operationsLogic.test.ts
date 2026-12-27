@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildDeliveryCsv,
+  buildManufacturingCsv,
+  buildOrdersCsv,
   computeOperationsSummary,
+  computePaymentModeTotals,
   formatDurationMinutes,
 } from './operationsLogic';
 import type { DeliveryLog, ManufacturingLog, Order } from '../types';
@@ -102,4 +106,30 @@ test('computeOperationsSummary filters out logs from other dates', () => {
   assert.equal(result.totalDeliveredQty, 0);
   assert.equal(result.totalRevenue, 0);
   assert.equal(result.totalProfit, 0);
+});
+
+test('computePaymentModeTotals separates cash, upi, and mixed collections', () => {
+  const totals = computePaymentModeTotals([
+    sampleDel,
+    { ...sampleDel, id: 'DEL-2', moneyCollected: 300, paymentMode: 'upi' },
+    { ...sampleDel, id: 'DEL-3', moneyCollected: 150, paymentMode: 'mixed' },
+  ]);
+  assert.equal(totals.cash, 550);
+  assert.equal(totals.upi, 300);
+  assert.equal(totals.mixed, 150);
+  assert.equal(totals.total, 1000);
+});
+
+test('CSV export builders include headers and neutralize formula injection', () => {
+  const mfgCsv = buildManufacturingCsv([{ ...sampleMfg, notes: '=SUM(A1:A2)' }]);
+  assert.match(mfgCsv, /Log ID,Date,Product/);
+  assert.match(mfgCsv, /,'=SUM\(A1:A2\)/);
+
+  const delCsv = buildDeliveryCsv([sampleDel]);
+  assert.match(delCsv, /Money Collected,Mode/);
+  assert.match(delCsv, /Yellow Pack route delivery/);
+
+  const ordCsv = buildOrdersCsv([sampleOrder]);
+  assert.match(ordCsv, /Order ID,Created At,Customer/);
+  assert.match(ordCsv, /BND-1001/);
 });

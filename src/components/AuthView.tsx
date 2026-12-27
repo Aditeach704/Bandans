@@ -259,7 +259,7 @@ export function AuthView({
                   : portal === 'admin_login'
                   ? 'Owner-only console for live orders, inventory, staff access, and sales exports.'
                   : portal === 'staff_login'
-                  ? 'Authorized delivery and store team portal for live order updates.'
+                  ? 'Sign in for Manufacturer, Delivery, and Manager daily operations.'
                   : portal === 'user_login'
                   ? 'Sign in with Google to view your orders, track deliveries, and check out faster.'
                   : t.auth.signupSub}
@@ -380,7 +380,8 @@ export function AuthView({
                   {portal === 'staff_login' && (
                     <p>
                       Sign in with the Google email added by the Admin under{' '}
-                      <strong className="text-[var(--ink-primary)]">Staff Accounts</strong>.
+                      <strong className="text-[var(--ink-primary)]">Team &amp; Admin Access</strong>.
+                      After login you can choose Manufacturer, Delivery, or Manager.
                     </p>
                   )}
                   {portal === 'dukan_login' && (

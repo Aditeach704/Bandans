@@ -1,21 +1,31 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   Bell,
+  Box,
   CheckCircle2,
   ClipboardList,
+  Clock,
   Download,
   ExternalLink,
+  Factory,
   ImagePlus,
+  LayoutDashboard,
   LogOut,
   Pencil,
   Plus,
   Printer,
+  Search,
+  Settings,
   ShieldCheck,
   ShoppingBag,
   Tag,
   Trash2,
+  Truck,
   Upload,
+  User as UserIcon,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -25,7 +35,9 @@ import type {
   AdminSummary,
   AdminUserRow,
   Coupon,
+  DeliveryLog,
   ManagerReport,
+  ManufacturingLog,
   Order,
   OrderStatus,
   PaymentStatus,
@@ -35,6 +47,7 @@ import type {
   StaffMemberProfile,
   StockAlert,
   UserProfile,
+  UserRole,
 } from '../types';
 import { ORDER_STATUS_OPTIONS, PAYMENT_STATUS_OPTIONS } from '../data/seedCatalog';
 import {
@@ -56,7 +69,9 @@ import {
   fetchAdminSummary,
   fetchAdminUsers,
   fetchCoupons,
+  fetchDeliveryLogs,
   fetchManagerReports,
+  fetchManufacturingLogs,
   fetchStaffOrders,
   fetchStockAlerts,
   markAdminNotificationsRead,
@@ -72,7 +87,16 @@ import {
   updateStaffOrder,
   uploadProductPhoto,
 } from '../utils/api';
-import { formatDurationMinutes } from '../utils/operationsLogic';
+import {
+  buildDeliveryCsv,
+  buildManagerReportsCsv,
+  buildManufacturingCsv,
+  buildOrdersCsv,
+  computeOperationsSummary,
+  downloadCsvFile,
+  formatDurationMinutes,
+  getTodayIsoDate,
+} from '../utils/operationsLogic';
 import {
   buildGoogleMapsUrl,
   formatINR,
@@ -81,9 +105,15 @@ import {
   getLowStockSummary,
   LOW_STOCK_THRESHOLD,
 } from '../utils/storeLogic';
+import { DashboardShell, type DrawerNavGroup, type DrawerQuickAction } from './DashboardShell';
 import { ProductArtwork } from './ProductArtwork';
 import { ProfileSecuritySection } from './ProfileSecuritySection';
 import { SalesInsightsSection } from './SalesInsightsSection';
+import {
+  DeliveryLogPanel,
+  ManagerHubPanel,
+  ManufacturerPanel,
+} from './StaffOperationsPanels';
 
 interface AdminDashboardViewProps {
   user: UserProfile;
@@ -102,8 +132,12 @@ type AdminTab =
   | 'overview'
   | 'reports'
   | 'notifications'
-  | 'products'
   | 'orders'
+  | 'manufacturing'
+  | 'delivery_log'
+  | 'ops_hub'
+  | 'sales'
+  | 'products'
   | 'coupons'
   | 'stock_alerts'
   | 'staff'
@@ -148,6 +182,8 @@ export function AdminDashboardView({
   onNotify,
 }: AdminDashboardViewProps) {
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [refreshing, setRefreshing] = useState(false);
+
   const [summary, setSummary] = useState<AdminSummary | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
@@ -156,8 +192,21 @@ export function AdminDashboardView({
   const [staffList, setStaffList] = useState<StaffMemberProfile[]>([]);
   const [adminInvites, setAdminInvites] = useState<AdminInvite[]>([]);
   const [managerReports, setManagerReports] = useState<ManagerReport[]>([]);
+  const [manufacturingLogs, setManufacturingLogs] = useState<ManufacturingLog[]>([]);
+  const [deliveryLogs, setDeliveryLogs] = useState<DeliveryLog[]>([]);
   const [stockAlertRows, setStockAlertRows] = useState<StockAlert[]>([]);
   const [settings, setSettings] = useState<AdminSettings | null>(null);
+
+  // Filters
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | OrderStatus>('all');
+  const [orderSearch, setOrderSearch] = useState('');
+  const [prodSearch, setProdSearch] = useState('');
+  const [prodCategoryFilter, setProdCategoryFilter] = useState<'all' | ProductCategory>('all');
+  const [prodStockFilter, setProdStockFilter] = useState<'all' | 'low' | 'out'>('all');
+  const [reportFilter, setReportFilter] = useState<'all' | 'Submitted' | 'Reviewed'>('all');
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread' | 'orders' | 'reports'>('all');
+  const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | UserRole>('all');
 
   // Coupon form state
   const [couponForm, setCouponForm] = useState({
@@ -182,7 +231,7 @@ export function AdminDashboardView({
   // Product sync state
   const [syncingSeeds, setSyncingSeeds] = useState(false);
 
-  // Staff creation form (Google email invite — no password needed)
+  // Staff creation form
   const [newStaff, setNewStaff] = useState({
     name: '',
     email: '',
@@ -205,7 +254,10 @@ export function AdminDashboardView({
     Record<string, { status: OrderStatus; paymentStatus: PaymentStatus; assignedTo: string }>
   >({});
 
-  const refreshDashboard = async () => {
+  const today = getTodayIsoDate();
+
+  const refreshDashboard = async (silent = false) => {
+    if (silent) setRefreshing(true);
     try {
       const [
         sumData,
@@ -214,6 +266,8 @@ export function AdminDashboardView({
         stfData,
         admData,
         repData,
+        mfgData,
+        delData,
         setData,
         notifData,
         couponData,
@@ -225,6 +279,8 @@ export function AdminDashboardView({
         fetchAdminStaff(),
         fetchAdminInvites().catch(() => [] as AdminInvite[]),
         fetchManagerReports().catch(() => [] as ManagerReport[]),
+        fetchManufacturingLogs().catch(() => [] as ManufacturingLog[]),
+        fetchDeliveryLogs().catch(() => [] as DeliveryLog[]),
         fetchAdminSettings(),
         fetchAdminNotifications().catch(() => ({ notifications: [] as AdminNotification[], unreadCount: 0 })),
         fetchCoupons().catch(() => [] as Coupon[]),
@@ -236,6 +292,8 @@ export function AdminDashboardView({
       setStaffList(stfData);
       setAdminInvites(admData);
       setManagerReports(repData);
+      setManufacturingLogs(mfgData);
+      setDeliveryLogs(delData);
       setSettings(setData);
       setNotifications(notifData.notifications);
       setUnreadCount(notifData.unreadCount);
@@ -255,13 +313,14 @@ export function AdminDashboardView({
       setOrderDrafts(nextDrafts);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not load admin data.', true);
+    } finally {
+      setRefreshing(false);
     }
   };
 
   useEffect(() => {
     refreshDashboard();
 
-    // Live SSE subscription for Admin notifications & order sync
     const closeNotifs = openSafeEventSource('/api/admin/notifications/stream', {
       'notification:created': (event) => {
         try {
@@ -361,6 +420,7 @@ export function AdminDashboardView({
     };
   }, []);
 
+  // Handlers
   const handleMarkAllRead = async () => {
     try {
       await markAdminNotificationsRead();
@@ -372,12 +432,11 @@ export function AdminDashboardView({
     }
   };
 
-  const handleMarkDelivered = async (orderId: string) => {
+  const handleQuickOrderStatus = async (orderId: string, status: OrderStatus) => {
     try {
-      const updated = await updateStaffOrder(orderId, {
-        status: 'Delivered',
-        paymentStatus: 'Paid',
-      });
+      const patch: { status: OrderStatus; paymentStatus?: PaymentStatus } = { status };
+      if (status === 'Delivered') patch.paymentStatus = 'Paid';
+      const updated = await updateStaffOrder(orderId, patch);
       setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
       setOrderDrafts((prev) => ({
         ...prev,
@@ -387,10 +446,10 @@ export function AdminDashboardView({
           assignedTo: updated.assignedTo,
         },
       }));
-      onNotify(`Order ${updated.id} marked Delivered / Complete. Admin notified.`);
-      refreshDashboard();
+      onNotify(`Order ${updated.id} updated to ${status}.`);
+      refreshDashboard(true);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not mark order delivered.', true);
+      onNotify(err instanceof Error ? err.message : 'Could not update order.', true);
     }
   };
 
@@ -457,7 +516,7 @@ export function AdminDashboardView({
       setShowProdForm(false);
       setProdForm(BLANK_PRODUCT_FORM);
       onNotify(exists ? `Updated ${saved.name}.` : `Added ${saved.name}.`);
-      refreshDashboard();
+      refreshDashboard(true);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not save product.', true);
     } finally {
@@ -470,7 +529,7 @@ export function AdminDashboardView({
       await deleteProduct(product.id);
       onProductsChange(products.filter((p) => p.id !== product.id));
       onNotify(`Deleted ${product.name}.`);
-      refreshDashboard();
+      refreshDashboard(true);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not delete product.', true);
     }
@@ -482,7 +541,7 @@ export function AdminDashboardView({
       const synced = await syncSeedProductsToFirestore();
       onProductsChange(synced);
       onNotify(`Synced ${synced.length} products (incl. Puja Combo Packs) to Firebase.`);
-      refreshDashboard();
+      refreshDashboard(true);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not sync starter products.', true);
     } finally {
@@ -569,7 +628,7 @@ export function AdminDashboardView({
       setStaffList((prev) => [staff, ...prev.filter((s) => s.id !== staff.id)]);
       setNewStaff({ name: '', email: '', phone: '', password: '', department: 'delivery' });
       onNotify(`Staff access added for ${staff.email}. They can now sign in with Google.`);
-      refreshDashboard();
+      refreshDashboard(true);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not add staff account.', true);
     } finally {
@@ -592,7 +651,7 @@ export function AdminDashboardView({
       await deleteStaffMember(member.id);
       setStaffList((prev) => prev.filter((s) => s.id !== member.id));
       onNotify(`Removed staff account ${member.name}.`);
-      refreshDashboard();
+      refreshDashboard(true);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not remove staff.', true);
     }
@@ -664,7 +723,7 @@ export function AdminDashboardView({
       const updated = await updateStaffOrder(orderId, draft);
       setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
       onNotify(`Order ${updated.id} updated.`);
-      refreshDashboard();
+      refreshDashboard(true);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not update order.', true);
     }
@@ -675,7 +734,7 @@ export function AdminDashboardView({
       await deleteAdminOrder(orderId);
       setOrders((prev) => prev.filter((o) => o.id !== orderId));
       onNotify(`Removed order ${orderId}.`);
-      refreshDashboard();
+      refreshDashboard(true);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not delete order.', true);
     }
@@ -696,7 +755,7 @@ export function AdminDashboardView({
       });
       onProductsChange(products.map((p) => (p.id === updated.id ? updated : p)));
       onNotify(`Restocked ${updated.name} (+${delta} pcs → ${updated.stock} in stock).`);
-      refreshDashboard();
+      refreshDashboard(true);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not restock product.', true);
     } finally {
@@ -704,122 +763,649 @@ export function AdminDashboardView({
     }
   };
 
+  // Derived data
+  const lowStockThreshold = settings?.lowStockThreshold ?? LOW_STOCK_THRESHOLD;
   const photosUploaded = products.filter((p) => Boolean(p.image)).length;
-  const stockAlerts = getLowStockSummary(
-    products,
-    settings?.lowStockThreshold ?? LOW_STOCK_THRESHOLD
-  );
+  const stockAlerts = getLowStockSummary(products, lowStockThreshold);
   const lowStockTotal = stockAlerts.outOfStock.length + stockAlerts.lowStock.length;
+  const submittedReportsCount = managerReports.filter((r) => r.status === 'Submitted').length;
+  const pendingOrdersCount = orders.filter(
+    (o) => o.status !== 'Delivered' && o.status !== 'Cancelled'
+  ).length;
+
+  const todayOps = useMemo(
+    () => computeOperationsSummary(orders, manufacturingLogs, deliveryLogs, 0, today),
+    [orders, manufacturingLogs, deliveryLogs, today]
+  );
+
+  const filteredOrders = useMemo(() => {
+    const needle = orderSearch.trim().toLowerCase();
+    return orders.filter((o) => {
+      if (orderStatusFilter !== 'all' && o.status !== orderStatusFilter) return false;
+      if (!needle) return true;
+      return [
+        o.id,
+        o.delivery.recipient,
+        o.delivery.phone,
+        o.delivery.city,
+        o.delivery.pin,
+        o.assignedTo,
+        ...o.items.map((i) => i.name),
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(needle);
+    });
+  }, [orders, orderStatusFilter, orderSearch]);
+
+  const filteredProducts = useMemo(() => {
+    const needle = prodSearch.trim().toLowerCase();
+    return products.filter((p) => {
+      if (prodCategoryFilter !== 'all' && p.category !== prodCategoryFilter) return false;
+      if (prodStockFilter === 'out' && p.stock > 0) return false;
+      if (prodStockFilter === 'low' && (p.stock <= 0 || p.stock > lowStockThreshold)) return false;
+      if (!needle) return true;
+      return [p.name, p.description, p.pack, getCategoryLabel(p.category)]
+        .join(' ')
+        .toLowerCase()
+        .includes(needle);
+    });
+  }, [products, prodSearch, prodCategoryFilter, prodStockFilter, lowStockThreshold]);
+
+  const filteredReports = useMemo(() => {
+    if (reportFilter === 'all') return managerReports;
+    return managerReports.filter((r) => r.status === reportFilter);
+  }, [managerReports, reportFilter]);
+
+  const filteredNotifications = useMemo(() => {
+    if (notifFilter === 'unread') return notifications.filter((n) => !n.read);
+    if (notifFilter === 'reports') return notifications.filter((n) => n.type === 'manager_report');
+    if (notifFilter === 'orders') return notifications.filter((n) => n.type !== 'manager_report');
+    return notifications;
+  }, [notifications, notifFilter]);
+
+  const filteredUsers = useMemo(() => {
+    const needle = userSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      if (userRoleFilter !== 'all' && u.role !== userRoleFilter) return false;
+      if (!needle) return true;
+      return [u.name, u.email, u.phone || '', u.shopName || '', u.role]
+        .join(' ')
+        .toLowerCase()
+        .includes(needle);
+    });
+  }, [users, userSearch, userRoleFilter]);
+
+  const pageTitleMap: Record<AdminTab, string> = {
+    overview: 'Overview & KPIs',
+    reports: 'Manager Reports Inbox',
+    notifications: 'Live Alerts & Notifications',
+    orders: 'Orders Management',
+    manufacturing: 'Manufacturing Logs',
+    delivery_log: 'Delivery Runs & Collections',
+    ops_hub: 'Operations & Profit Summary',
+    sales: 'Sales & Best Sellers',
+    products: 'Products & Photos',
+    coupons: 'Festival Coupons',
+    stock_alerts: 'Back-in-Stock Alerts',
+    staff: 'Team & Admin Access',
+    users: 'Customers & Dukan Users',
+    settings: 'Store Settings & Cloud Sync',
+    profile: 'My Profile & Security',
+  };
+
+  const drawerGroups: DrawerNavGroup[] = [
+    {
+      title: 'Operations',
+      items: [
+        {
+          id: 'overview',
+          label: 'Overview & KPIs',
+          icon: LayoutDashboard,
+          active: tab === 'overview',
+          onClick: () => setTab('overview'),
+        },
+        {
+          id: 'reports',
+          label: 'Manager Reports',
+          icon: ClipboardList,
+          count: submittedReportsCount > 0 ? submittedReportsCount : managerReports.length,
+          highlight: submittedReportsCount > 0,
+          active: tab === 'reports',
+          onClick: () => setTab('reports'),
+        },
+        {
+          id: 'notifications',
+          label: 'Live Alerts',
+          icon: Bell,
+          count: unreadCount > 0 ? unreadCount : notifications.length,
+          highlight: unreadCount > 0,
+          active: tab === 'notifications',
+          onClick: () => setTab('notifications'),
+        },
+        {
+          id: 'orders',
+          label: 'All Orders',
+          icon: ShoppingBag,
+          count: orders.length,
+          active: tab === 'orders' && orderStatusFilter === 'all',
+          onClick: () => {
+            setOrderStatusFilter('all');
+            setTab('orders');
+          },
+        },
+        {
+          id: 'pending_orders',
+          label: 'Pending Orders',
+          icon: Clock,
+          count: pendingOrdersCount,
+          highlight: pendingOrdersCount > 0,
+          active: tab === 'orders' && orderStatusFilter === 'New',
+          onClick: () => {
+            setOrderStatusFilter('New');
+            setTab('orders');
+          },
+        },
+      ],
+    },
+    {
+      title: 'Production & Fleet',
+      items: [
+        {
+          id: 'manufacturing',
+          label: 'Manufacturing Logs',
+          icon: Factory,
+          count: manufacturingLogs.length,
+          active: tab === 'manufacturing',
+          onClick: () => setTab('manufacturing'),
+        },
+        {
+          id: 'delivery_log',
+          label: 'Delivery Runs',
+          icon: Truck,
+          count: deliveryLogs.length,
+          active: tab === 'delivery_log',
+          onClick: () => setTab('delivery_log'),
+        },
+        {
+          id: 'ops_hub',
+          label: 'Profit & Combined Hub',
+          icon: LayoutDashboard,
+          active: tab === 'ops_hub',
+          onClick: () => setTab('ops_hub'),
+        },
+        {
+          id: 'sales',
+          label: 'Sales & Best Sellers',
+          icon: BarChart3,
+          active: tab === 'sales',
+          onClick: () => setTab('sales'),
+        },
+      ],
+    },
+    {
+      title: 'Catalog & Growth',
+      items: [
+        {
+          id: 'products',
+          label: 'Products & Photos',
+          icon: Box,
+          count: products.length,
+          highlight: lowStockTotal > 0,
+          active: tab === 'products',
+          onClick: () => setTab('products'),
+        },
+        {
+          id: 'coupons',
+          label: 'Festival Coupons',
+          icon: Tag,
+          count: coupons.length,
+          active: tab === 'coupons',
+          onClick: () => setTab('coupons'),
+        },
+        {
+          id: 'stock_alerts',
+          label: 'Back-in-Stock Alerts',
+          icon: AlertTriangle,
+          count: stockAlertRows.length,
+          highlight: stockAlertRows.length > 0,
+          active: tab === 'stock_alerts',
+          onClick: () => setTab('stock_alerts'),
+        },
+      ],
+    },
+    {
+      title: 'People & Access',
+      items: [
+        {
+          id: 'staff',
+          label: 'Team & Admin Access',
+          icon: ShieldCheck,
+          count: BOOTSTRAPPED_ADMIN_EMAILS.length + adminInvites.length + staffList.length,
+          active: tab === 'staff',
+          onClick: () => setTab('staff'),
+        },
+        {
+          id: 'users',
+          label: 'Users & Dukan',
+          icon: Users,
+          count: users.length,
+          active: tab === 'users',
+          onClick: () => setTab('users'),
+        },
+      ],
+    },
+    {
+      title: 'System & Account',
+      items: [
+        {
+          id: 'settings',
+          label: 'Settings & Sync',
+          icon: Settings,
+          active: tab === 'settings',
+          onClick: () => setTab('settings'),
+        },
+        {
+          id: 'profile',
+          label: 'My Profile',
+          icon: UserIcon,
+          active: tab === 'profile',
+          onClick: () => setTab('profile'),
+        },
+      ],
+    },
+  ];
+
+  const drawerQuickActions: DrawerQuickAction[] = [
+    {
+      id: 'qa-add-prod',
+      label: 'Add New Product',
+      icon: Plus,
+      variant: 'primary',
+      onClick: () => {
+        setProdForm(BLANK_PRODUCT_FORM);
+        setShowProdForm(true);
+        setTab('products');
+      },
+    },
+    {
+      id: 'qa-add-coupon',
+      label: 'Create Coupon',
+      icon: Tag,
+      onClick: () => setTab('coupons'),
+    },
+    {
+      id: 'qa-add-team',
+      label: 'Authorize Team Email',
+      icon: ShieldCheck,
+      onClick: () => setTab('staff'),
+    },
+    {
+      id: 'qa-exp-sales',
+      label: 'Export Sales CSV',
+      icon: Download,
+      onClick: () => downloadSalesCsv(),
+    },
+    {
+      id: 'qa-exp-mfg',
+      label: 'Export Mfg CSV',
+      icon: Download,
+      onClick: () => {
+        downloadCsvFile(`bandanas-manufacturing-${today}.csv`, buildManufacturingCsv(manufacturingLogs));
+        onNotify(`Exported ${manufacturingLogs.length} production entries.`);
+      },
+    },
+    {
+      id: 'qa-exp-del',
+      label: 'Export Delivery CSV',
+      icon: Download,
+      onClick: () => {
+        downloadCsvFile(`bandanas-delivery-${today}.csv`, buildDeliveryCsv(deliveryLogs));
+        onNotify(`Exported ${deliveryLogs.length} delivery entries.`);
+      },
+    },
+    ...(onNavigateStore
+      ? [
+          {
+            id: 'qa-store',
+            label: 'Open Storefront / Buy',
+            icon: ShoppingBag,
+            onClick: onNavigateStore,
+          },
+        ]
+      : []),
+    {
+      id: 'qa-logout',
+      label: 'Sign out',
+      icon: LogOut,
+      variant: 'danger' as const,
+      onClick: onLogout,
+    },
+  ];
 
   return (
-    <div className="mx-auto max-w-7xl px-6 py-10 md:py-14 space-y-8">
-      {/* Header */}
-      <div className="flex flex-col gap-5 border-b border-[#d9b875]/18 pb-6 lg:flex-row lg:items-end lg:justify-between">
-        <div className="space-y-1.5">
-          <div className="text-xs tracking-[0.08em] text-[#d9b875]">
-            Bandana's® Admin Control Panel · {user.name}
-          </div>
-          <h1 className="font-display text-4xl font-medium text-[#fff7ec]">
-            Store Administration
-          </h1>
-          <p className="text-sm text-[#c4b2b5]">
-            Manage products, photos, low-stock restocks, staff accounts, orders, and sales exports.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-auto">
-          {onNavigateStore && (
-            <button
-              type="button"
-              onClick={onNavigateStore}
-              className="outline-button inline-flex items-center gap-1.5 rounded-sm px-4 py-2 text-xs font-medium cursor-pointer whitespace-nowrap"
-            >
-              <ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Storefront / Buy</span>
-            </button>
-          )}
+    <DashboardShell
+      portalLabel="Admin Panel"
+      userName={user.name}
+      userEmail={user.email}
+      roleLabel="Owner / Admin"
+      pageTitle={pageTitleMap[tab]}
+      pageSubtitle="Live store, manufacturing, delivery, and team control center"
+      groups={drawerGroups}
+      quickActions={drawerQuickActions}
+      onRefresh={() => refreshDashboard(true)}
+      refreshing={refreshing}
+      toolbarActions={
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              setProdForm(BLANK_PRODUCT_FORM);
+              setShowProdForm(true);
+              setTab('products');
+            }}
+            className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-2 text-xs font-medium cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Add Product</span>
+          </button>
           <button
             type="button"
             onClick={() => downloadSalesCsv()}
-            className="gold-button inline-flex items-center gap-1.5 rounded-sm px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            className="gold-button inline-flex items-center gap-1.5 rounded-sm px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Export Sales CSV</span>
+            <span>Export CSV</span>
           </button>
-          <button
-            type="button"
-            onClick={onLogout}
-            className="outline-button inline-flex items-center gap-1.5 rounded-sm px-4 py-2 text-xs font-medium cursor-pointer"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>Sign out</span>
-          </button>
-        </div>
-      </div>
+        </>
+      }
+    >
+      {/* OVERVIEW */}
+      {tab === 'overview' && (
+        <div className="space-y-6">
+          {/* Quick Action Buttons Strip */}
+          <div className="surface-card rounded-sm p-4 flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-[#d9b875] mr-1">Shortcuts:</span>
+            {[
+              { label: `Manager Reports (${submittedReportsCount} new)`, icon: ClipboardList, action: () => setTab('reports') },
+              { label: `Orders (${pendingOrdersCount} pending)`, icon: ShoppingBag, action: () => setTab('orders') },
+              { label: 'Manufacturing Log', icon: Factory, action: () => setTab('manufacturing') },
+              { label: 'Delivery Runs', icon: Truck, action: () => setTab('delivery_log') },
+              { label: 'Profit Hub', icon: LayoutDashboard, action: () => setTab('ops_hub') },
+              { label: 'Team & Admin Access', icon: ShieldCheck, action: () => setTab('staff') },
+              { label: 'Coupons', icon: Tag, action: () => setTab('coupons') },
+              { label: 'Print Overview', icon: Printer, action: () => window.print() },
+            ].map(({ label, icon: Icon, action }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={action}
+                className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap"
+              >
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
 
-      {/* Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[#d9b875]/14 pb-4">
-        {[
-          { id: 'overview' as AdminTab, label: 'Overview' },
-          {
-            id: 'reports' as AdminTab,
-            label:
-              managerReports.filter((r) => r.status === 'Submitted').length > 0
-                ? `Manager Reports (${managerReports.filter((r) => r.status === 'Submitted').length} new)`
-                : `Manager Reports (${managerReports.length})`,
-          },
-          {
-            id: 'notifications' as AdminTab,
-            label: unreadCount > 0 ? `Notifications (${unreadCount} new)` : `Notifications (${notifications.length})`,
-          },
-          { id: 'products' as AdminTab, label: `Products & Photos (${photosUploaded}/${products.length})` },
-          { id: 'orders' as AdminTab, label: `Orders (${orders.length})` },
-          { id: 'coupons' as AdminTab, label: `Coupons (${coupons.length})` },
-          { id: 'stock_alerts' as AdminTab, label: `Stock Alerts (${stockAlertRows.length})` },
-          {
-            id: 'staff' as AdminTab,
-            label: `Team & Admin Access (${BOOTSTRAPPED_ADMIN_EMAILS.length + adminInvites.length + staffList.length})`,
-          },
-          { id: 'users' as AdminTab, label: `Users (${users.length})` },
-          { id: 'settings' as AdminTab, label: 'Settings & Secrets' },
-          { id: 'profile' as AdminTab, label: 'My Profile' },
-        ].map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setTab(item.id)}
-            className={`px-3.5 py-2 text-xs font-medium rounded-sm cursor-pointer transition-colors whitespace-nowrap ${
-              tab === item.id
-                ? 'bg-[#d9b875] text-[#1a0710]'
-                : 'border border-[#d9b875]/20 text-[#dfd0cc] hover:border-[#d9b875]/50 hover:text-[#fff7ec]'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+          {lowStockTotal > 0 && (
+            <div
+              role="alert"
+              className="rounded-sm border border-[#e08c8c]/45 bg-[#2e0e18] p-5 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#f3d1d1]">
+                  <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Low Stock Alert: {stockAlerts.outOfStock.length} out of stock ·{' '}
+                    {stockAlerts.lowStock.length} running low (≤ {lowStockThreshold} pcs)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('products')}
+                  className="text-xs text-[#e6cb91] underline underline-offset-4 cursor-pointer"
+                >
+                  Open Products &amp; Photos
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {[...stockAlerts.outOfStock, ...stockAlerts.lowStock].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={uploadingId === item.id}
+                    onClick={() => handleQuickRestock(item, 50)}
+                    className="outline-button inline-flex items-center gap-2 rounded-sm px-3 py-1.5 text-xs cursor-pointer"
+                  >
+                    <span>
+                      {item.name} ({item.stock} left)
+                    </span>
+                    <span className="font-semibold text-[#e6cb91]">+50 stock</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Today's Combined Operations Pulse */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-2xl font-medium text-[#fff7ec]">
+                Today&apos;s Operations Pulse
+              </h2>
+              <span className="text-xs tabular-nums text-[#b8a3a7]">{today}</span>
+            </div>
+            <div className="grid gap-4 grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
+              <div className="surface-card rounded-sm p-4 border-[#d9b875]/35">
+                <div className="text-xs text-[#b8a3a7]">Revenue Today</div>
+                <div className="mt-1 font-display text-2xl tabular-nums text-[#fff7ec]">
+                  {formatINR(todayOps.totalRevenue)}
+                </div>
+              </div>
+              <div className="surface-card rounded-sm p-4 border-[#7ed9a6]/30">
+                <div className="text-xs text-[#b8a3a7]">Est. Profit Today</div>
+                <div
+                  className={`mt-1 font-display text-2xl tabular-nums ${
+                    todayOps.totalProfit >= 0 ? 'text-[#7ed9a6]' : 'text-[#f0a8a8]'
+                  }`}
+                >
+                  {formatINR(todayOps.totalProfit)}
+                </div>
+              </div>
+              <div className="surface-card rounded-sm p-4">
+                <div className="text-xs text-[#b8a3a7]">Cash Collected</div>
+                <div className="mt-1 font-display text-2xl tabular-nums text-[#e6cb91]">
+                  {formatINR(todayOps.cashCollected)}
+                </div>
+              </div>
+              <div className="surface-card rounded-sm p-4">
+                <div className="text-xs text-[#b8a3a7]">Made Today</div>
+                <div className="mt-1 font-display text-2xl tabular-nums text-[#e6cb91]">
+                  {todayOps.totalManufacturedUnits}
+                </div>
+              </div>
+              <div className="surface-card rounded-sm p-4">
+                <div className="text-xs text-[#b8a3a7]">Delivered / Left</div>
+                <div className="mt-1 font-display text-2xl tabular-nums text-[#7ed9a6]">
+                  {todayOps.totalDeliveredQty} / {todayOps.totalLeftToDeliver}
+                </div>
+              </div>
+              <div className="surface-card rounded-sm p-4">
+                <div className="text-xs text-[#b8a3a7]">New Reports</div>
+                <div className="mt-1 font-display text-2xl tabular-nums text-[#e6cb91]">
+                  {submittedReportsCount}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* All-Time Store KPI Grid */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              { label: 'Total orders', value: String(summary?.totalOrders ?? orders.length) },
+              { label: 'Active / pending orders', value: String(summary?.pendingOrders ?? pendingOrdersCount) },
+              { label: 'Paid revenue', value: formatINR(summary?.paidRevenue ?? 0) },
+              { label: 'Gross order value', value: formatINR(summary?.totalOrderValue ?? 0) },
+              { label: 'Units sold', value: String(summary?.totalUnitsSold ?? 0) },
+              {
+                label: 'Low / out of stock',
+                value: String(
+                  summary?.lowStockCount !== undefined || summary?.outOfStockCount !== undefined
+                    ? (summary?.lowStockCount ?? 0) + (summary?.outOfStockCount ?? 0)
+                    : lowStockTotal
+                ),
+              },
+              { label: 'Registered customers', value: String(summary?.customers ?? 0) },
+              { label: 'Live reviews', value: String(summary?.totalReviews ?? 0) },
+              { label: 'Authorized staff', value: String(staffList.length) },
+              { label: 'Authorized admins', value: String(BOOTSTRAPPED_ADMIN_EMAILS.length + adminInvites.length) },
+              { label: 'Products listed', value: String(products.length) },
+              { label: 'Photos uploaded', value: `${photosUploaded} / ${products.length}` },
+            ].map((stat) => (
+              <div key={stat.label} className="surface-card rounded-sm p-5">
+                <div className="text-xs text-[#b8a3a7]">{stat.label}</div>
+                <div className="mt-1.5 font-display text-3xl font-medium tabular-nums text-[#fff7ec]">
+                  {stat.value}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Charts + Best Sellers + Status Breakdown */}
+          <SalesInsightsSection orders={orders} />
+
+          {/* Recent Manager Reports + Live Alerts Side by Side */}
+          <div className="grid gap-6 lg:grid-cols-2">
+            <div className="surface-card rounded-sm overflow-hidden">
+              <div className="flex items-center justify-between border-b border-[#d9b875]/16 bg-[#220914] px-5 py-3">
+                <h3 className="text-sm font-medium text-[#fff7ec]">Latest Manager Reports</h3>
+                <button
+                  type="button"
+                  onClick={() => setTab('reports')}
+                  className="text-xs text-[#e6cb91] hover:underline cursor-pointer"
+                >
+                  View all →
+                </button>
+              </div>
+              {managerReports.length === 0 ? (
+                <div className="p-6 text-center text-xs text-[#b8a3a7]">
+                  No reports received from the Manager yet.
+                </div>
+              ) : (
+                <div className="divide-y divide-[#d9b875]/10">
+                  {managerReports.slice(0, 4).map((r) => (
+                    <div key={r.id} className="px-5 py-3 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-medium text-[#fff7ec] truncate">{r.periodLabel}</div>
+                        <div className="text-[#b8a3a7] tabular-nums">
+                          {r.date} · {r.sentByName} · {r.status}
+                        </div>
+                      </div>
+                      <div className="text-right tabular-nums shrink-0">
+                        <div className="font-semibold text-[#e6cb91]">{formatINR(r.totalRevenue)}</div>
+                        <div className={r.totalProfit >= 0 ? 'text-[#7ed9a6]' : 'text-[#f0a8a8]'}>
+                          Profit {formatINR(r.totalProfit)}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="surface-card rounded-sm overflow-hidden">
+              <div className="flex items-center justify-between border-b border-[#d9b875]/16 bg-[#220914] px-5 py-3">
+                <h3 className="text-sm font-medium text-[#fff7ec]">Recent Live Alerts</h3>
+                <button
+                  type="button"
+                  onClick={() => setTab('notifications')}
+                  className="text-xs text-[#e6cb91] hover:underline cursor-pointer"
+                >
+                  View all →
+                </button>
+              </div>
+              {notifications.length === 0 ? (
+                <div className="p-6 text-center text-xs text-[#b8a3a7]">
+                  No recent alerts yet.
+                </div>
+              ) : (
+                <div className="divide-y divide-[#d9b875]/10">
+                  {notifications.slice(0, 4).map((n) => (
+                    <div key={n.id} className="px-5 py-3 text-xs space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#e6cb91]">
+                          {n.type === 'manager_report'
+                            ? 'Manager Report'
+                            : n.type === 'order_completed'
+                            ? 'Order Delivered'
+                            : 'Order Activity'}
+                        </span>
+                        <span className="tabular-nums text-[#b8a3a7]">
+                          {new Date(n.createdAt).toLocaleTimeString('en-IN')}
+                        </span>
+                      </div>
+                      <div className="text-[#fff7ec] line-clamp-1">{n.message}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MANAGER REPORTS INBOX */}
       {tab === 'reports' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-sm text-[#e6d5d2]">
-              <ClipboardList className="h-4 w-4 text-[#e6cb91]" aria-hidden="true" />
-              <span>
-                Reports sent by the Manager from the Staff Panel with total revenue, profit,
-                manufacturing output, and delivery cash collections.
-              </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(['all', 'Submitted', 'Reviewed'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setReportFilter(st)}
+                  className={`px-3 py-1.5 text-xs rounded-sm cursor-pointer ${
+                    reportFilter === st
+                      ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                      : 'border border-[#d9b875]/20 text-[#d8c7c4]'
+                  }`}
+                >
+                  {st === 'all' ? `All (${managerReports.length})` : st}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium cursor-pointer"
+              >
+                <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Print</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadCsvFile(`bandanas-manager-reports-${today}.csv`, buildManagerReportsCsv(filteredReports));
+                  onNotify(`Exported ${filteredReports.length} manager report(s).`);
+                }}
+                className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Export CSV</span>
+              </button>
             </div>
           </div>
 
-          {managerReports.length === 0 ? (
+          {filteredReports.length === 0 ? (
             <div className="surface-card rounded-sm p-12 text-center text-sm text-[#c4b2b5]">
-              No reports received from the Manager yet. Reports sent from Staff Panel → Manager Hub
+              No Manager reports match this filter yet. Reports sent from Staff Panel → Manager Hub
               appear here live.
             </div>
           ) : (
             <div className="space-y-4">
-              {managerReports.map((r) => (
+              {filteredReports.map((r) => (
                 <article
                   key={r.id}
                   className={`surface-card rounded-sm p-5 space-y-4 ${
@@ -869,7 +1455,7 @@ export function AdminDashboardView({
                     </div>
                   </div>
 
-                  <div className="grid gap-3 grid-cols-2 md:grid-cols-4 lg:grid-cols-6 text-xs">
+                  <div className="grid gap-3 grid-cols-2 md:grid-cols-3 lg:grid-cols-6 text-xs">
                     <div className="rounded-sm bg-[#220914] p-3 border border-[#d9b875]/12">
                       <div className="text-[#b8a3a7]">Revenue</div>
                       <div className="mt-0.5 text-base font-semibold tabular-nums text-[#fff7ec]">
@@ -933,11 +1519,28 @@ export function AdminDashboardView({
       {tab === 'notifications' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-sm text-[#e6d5d2]">
-              <Bell className="h-4 w-4 text-[#e6cb91]" aria-hidden="true" />
-              <span>
-                Real-time alerts when orders are placed, delivered, or when Manager sends a report.
-              </span>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `All (${notifications.length})` },
+                  { id: 'unread', label: `Unread (${unreadCount})` },
+                  { id: 'orders', label: 'Orders' },
+                  { id: 'reports', label: 'Manager Reports' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setNotifFilter(f.id)}
+                  className={`px-3 py-1.5 text-xs rounded-sm cursor-pointer ${
+                    notifFilter === f.id
+                      ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                      : 'border border-[#d9b875]/20 text-[#d8c7c4]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
             </div>
             {unreadCount > 0 && (
               <button
@@ -949,13 +1552,13 @@ export function AdminDashboardView({
               </button>
             )}
           </div>
-          {notifications.length === 0 ? (
+          {filteredNotifications.length === 0 ? (
             <div className="surface-card rounded-sm p-12 text-center text-sm text-[#c4b2b5]">
-              No notifications yet. Order placements, completions, and Manager reports appear here live.
+              No notifications match this filter yet.
             </div>
           ) : (
             <div className="space-y-3">
-              {notifications.map((note) => (
+              {filteredNotifications.map((note) => (
                 <div
                   key={note.id}
                   className={`surface-card rounded-sm p-4 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between ${
@@ -984,10 +1587,12 @@ export function AdminDashboardView({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setTab('orders')}
+                    onClick={() =>
+                      setTab(note.type === 'manager_report' ? 'reports' : 'orders')
+                    }
                     className="outline-button rounded-sm px-3 py-1.5 text-xs cursor-pointer self-start sm:self-center shrink-0"
                   >
-                    View order
+                    {note.type === 'manager_report' ? 'View report' : 'View order'}
                   </button>
                 </div>
               ))}
@@ -996,114 +1601,44 @@ export function AdminDashboardView({
         </div>
       )}
 
-      {/* OVERVIEW */}
-      {tab === 'overview' && (
-        <div className="space-y-8">
-          {lowStockTotal > 0 && (
-            <div
-              role="alert"
-              className="rounded-sm border border-[#e08c8c]/45 bg-[#2e0e18] p-5 space-y-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-[#f3d1d1]">
-                  <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    Low Stock Alert: {stockAlerts.outOfStock.length} out of stock ·{' '}
-                    {stockAlerts.lowStock.length} running low (≤{' '}
-                    {settings?.lowStockThreshold ?? LOW_STOCK_THRESHOLD} pcs)
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setTab('products')}
-                  className="text-xs text-[#e6cb91] underline underline-offset-4 cursor-pointer"
-                >
-                  Open Products & Photos
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {[...stockAlerts.outOfStock, ...stockAlerts.lowStock].map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    disabled={uploadingId === item.id}
-                    onClick={() => handleQuickRestock(item, 50)}
-                    className="outline-button inline-flex items-center gap-2 rounded-sm px-3 py-1.5 text-xs cursor-pointer"
-                  >
-                    <span>
-                      {item.name} ({item.stock} left)
-                    </span>
-                    <span className="font-semibold text-[#e6cb91]">+50 stock</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {[
-              { label: 'Total orders', value: String(summary?.totalOrders ?? 0) },
-              { label: 'Active / pending orders', value: String(summary?.pendingOrders ?? 0) },
-              { label: 'Paid revenue', value: formatINR(summary?.paidRevenue ?? 0) },
-              { label: 'Gross order value', value: formatINR(summary?.totalOrderValue ?? 0) },
-              { label: 'Units sold', value: String(summary?.totalUnitsSold ?? 0) },
-              {
-                label: 'Low / out of stock',
-                value: String(
-                  summary?.lowStockCount !== undefined || summary?.outOfStockCount !== undefined
-                    ? (summary?.lowStockCount ?? 0) + (summary?.outOfStockCount ?? 0)
-                    : lowStockTotal
-                ),
-              },
-              { label: 'Registered customers', value: String(summary?.customers ?? 0) },
-              { label: 'Live reviews', value: String(summary?.totalReviews ?? 0) },
-              { label: 'Staff members', value: String(summary?.staff ?? 0) },
-              { label: 'Products listed', value: String(summary?.products ?? products.length) },
-              { label: 'Photos uploaded', value: `${photosUploaded} / ${products.length}` },
-            ].map((stat) => (
-              <div key={stat.label} className="surface-card rounded-sm p-5">
-                <div className="text-xs text-[#b8a3a7]">{stat.label}</div>
-                <div className="mt-1.5 font-display text-3xl font-medium tabular-nums text-[#fff7ec]">
-                  {stat.value}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <SalesInsightsSection orders={orders} />
-
-          {summary && (
-            <div className="surface-card rounded-sm p-6 space-y-4">
-              <h2 className="font-display text-2xl font-medium text-[#fff7ec]">
-                Orders by status
-              </h2>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {ORDER_STATUS_OPTIONS.map((st) => {
-                  const count = summary.byStatus[st] ?? 0;
-                  const pct =
-                    summary.totalOrders > 0 ? Math.round((count / summary.totalOrders) * 100) : 0;
-                  return (
-                    <div key={st} className="space-y-1.5">
-                      <div className="flex justify-between text-xs">
-                        <span className="text-[#e0cfd0]">{st}</span>
-                        <span className="tabular-nums text-[#e6cb91]">{count}</span>
-                      </div>
-                      <div className="h-1.5 w-full rounded-full bg-[#381423] overflow-hidden">
-                        <div className="h-full bg-[#d9b875]" style={{ width: `${pct}%` }} />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
+      {/* DIRECT PRODUCTION / DELIVERY / COMBINED HUB VIEWS */}
+      {tab === 'manufacturing' && (
+        <ManufacturerPanel
+          user={user}
+          products={products}
+          logs={manufacturingLogs}
+          onLogsChange={setManufacturingLogs}
+          onNotify={onNotify}
+        />
       )}
+
+      {tab === 'delivery_log' && (
+        <DeliveryLogPanel
+          user={user}
+          orders={orders}
+          logs={deliveryLogs}
+          onLogsChange={setDeliveryLogs}
+          onNotify={onNotify}
+        />
+      )}
+
+      {tab === 'ops_hub' && (
+        <ManagerHubPanel
+          orders={orders}
+          manufacturingLogs={manufacturingLogs}
+          deliveryLogs={deliveryLogs}
+          reports={managerReports}
+          onReportsChange={setManagerReports}
+          onNotify={onNotify}
+        />
+      )}
+
+      {tab === 'sales' && <SalesInsightsSection orders={orders} />}
 
       {/* PRODUCTS & PHOTOS */}
       {tab === 'products' && (
         <div className="space-y-6">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <p className="text-sm text-[#c9b7ba]">
               Drag and drop an image onto any product card or click Upload photo. Syncs live via Firebase.
             </p>
@@ -1112,7 +1647,7 @@ export function AdminDashboardView({
                 type="button"
                 disabled={syncingSeeds}
                 onClick={handleSyncStarterProducts}
-                className="outline-button inline-flex items-center gap-2 rounded-sm px-4 py-2.5 text-xs font-medium cursor-pointer"
+                className="outline-button inline-flex items-center gap-2 rounded-sm px-4 py-2 text-xs font-medium cursor-pointer"
               >
                 <Upload className="h-3.5 w-3.5" />
                 <span>{syncingSeeds ? 'Syncing…' : 'Sync 12 Starter Products'}</span>
@@ -1123,7 +1658,7 @@ export function AdminDashboardView({
                   setProdForm(BLANK_PRODUCT_FORM);
                   setShowProdForm(true);
                 }}
-                className="gold-button inline-flex items-center gap-2 rounded-sm px-4 py-2.5 text-xs font-semibold cursor-pointer"
+                className="gold-button inline-flex items-center gap-2 rounded-sm px-4 py-2 text-xs font-semibold cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Add product</span>
@@ -1131,16 +1666,63 @@ export function AdminDashboardView({
             </div>
           </div>
 
-          {lowStockTotal > 0 && (
-            <div className="rounded-sm border border-[#e08c8c]/40 bg-[#2e0e18] px-4 py-3 text-xs text-[#f3d1d1] flex flex-wrap items-center gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>
-                {stockAlerts.outOfStock.length} out of stock and {stockAlerts.lowStock.length} low
-                stock items (≤ {settings?.lowStockThreshold ?? LOW_STOCK_THRESHOLD} pcs). Use{' '}
-                <strong>+50 stock</strong> on highlighted cards below to restock.
-              </span>
+          {/* Search & Filters */}
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `All (${products.length})` },
+                  { id: 'agarbatti', label: 'Agarbatti' },
+                  { id: 'dhoop', label: 'Dhoop' },
+                  { id: 'dhuno', label: 'Pink Pack' },
+                  { id: 'puja', label: 'Puja' },
+                  { id: 'combo', label: 'Combos' },
+                ] as { id: 'all' | ProductCategory; label: string }[]
+              ).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setProdCategoryFilter(c.id)}
+                  className={`px-3 py-1.5 text-xs rounded-sm cursor-pointer ${
+                    prodCategoryFilter === c.id
+                      ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                      : 'border border-[#d9b875]/20 text-[#d8c7c4]'
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
             </div>
-          )}
+            <div className="flex flex-wrap gap-2">
+              {(['all', 'low', 'out'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setProdStockFilter(st)}
+                  className={`px-2.5 py-1.5 text-xs rounded-sm cursor-pointer ${
+                    prodStockFilter === st
+                      ? 'bg-[#d9b875] text-[#1a0710] font-semibold'
+                      : 'border border-[#d9b875]/20 text-[#c9b7ba]'
+                  }`}
+                >
+                  {st === 'all' ? 'All Stock' : st === 'low' ? 'Low Only' : 'Out of Stock'}
+                </button>
+              ))}
+              <div className="relative w-full sm:w-56">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#b8a3a7]"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={prodSearch}
+                  onChange={(e) => setProdSearch(e.target.value)}
+                  placeholder="Search products…"
+                  className="field-input rounded-sm py-1.5 pl-8 pr-3 text-xs"
+                />
+              </div>
+            </div>
+          </div>
 
           {showProdForm && (
             <form onSubmit={handleSaveProduct} className="surface-card rounded-sm p-6 space-y-4">
@@ -1289,8 +1871,8 @@ export function AdminDashboardView({
             </form>
           )}
 
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {products.map((product) => {
+          <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+            {filteredProducts.map((product) => {
               const isUploading = uploadingId === product.id;
               const isDragging = draggingId === product.id;
               return (
@@ -1321,36 +1903,34 @@ export function AdminDashboardView({
                     )}
                     {isUploading && (
                       <div className="absolute inset-0 flex items-center justify-center bg-[#17060e]/85 text-xs text-[#e6cb91]">
-                        Uploading photo…
+                        Updating…
                       </div>
                     )}
                   </div>
                   <div className="p-4 flex flex-1 flex-col gap-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <h3 className="font-display text-xl font-medium text-[#fff7ec] truncate">
-                          {product.name}
-                        </h3>
-                        <p className="text-xs text-[#b8a3a7] tabular-nums">
-                          {getCategoryLabel(product.category)} ·{' '}
-                          {formatProductPriceDisplay(product)} ·{' '}
-                          <span
-                            className={
-                              product.stock <= 0
-                                ? 'font-semibold text-[#f0a8a8]'
-                                : product.stock <= (settings?.lowStockThreshold ?? LOW_STOCK_THRESHOLD)
-                                ? 'font-semibold text-[#e6cb91]'
-                                : ''
-                            }
-                          >
-                            {product.stock <= 0
-                              ? 'Out of stock'
-                              : product.stock <= (settings?.lowStockThreshold ?? LOW_STOCK_THRESHOLD)
-                              ? `Low stock (${product.stock})`
-                              : `${product.stock} in stock`}
-                          </span>
-                        </p>
-                      </div>
+                    <div className="min-w-0">
+                      <h3 className="font-display text-xl font-medium text-[#fff7ec] truncate">
+                        {product.name}
+                      </h3>
+                      <p className="text-xs text-[#b8a3a7] tabular-nums">
+                        {getCategoryLabel(product.category)} ·{' '}
+                        {formatProductPriceDisplay(product)} ·{' '}
+                        <span
+                          className={
+                            product.stock <= 0
+                              ? 'font-semibold text-[#f0a8a8]'
+                              : product.stock <= lowStockThreshold
+                              ? 'font-semibold text-[#e6cb91]'
+                              : ''
+                          }
+                        >
+                          {product.stock <= 0
+                            ? 'Out of stock'
+                            : product.stock <= lowStockThreshold
+                            ? `Low (${product.stock})`
+                            : `${product.stock} in stock`}
+                        </span>
+                      </p>
                     </div>
                     <input
                       ref={(el) => {
@@ -1364,31 +1944,34 @@ export function AdminDashboardView({
                         if (file) handlePhotoUpload(product, file);
                       }}
                     />
+                    <div className="flex flex-wrap gap-1.5">
+                      {[10, 50, 100].map((delta) => (
+                        <button
+                          key={delta}
+                          type="button"
+                          disabled={isUploading}
+                          onClick={() => handleQuickRestock(product, delta)}
+                          className="outline-button rounded-sm px-2 py-1 text-[11px] tabular-nums cursor-pointer"
+                        >
+                          +{delta} stock
+                        </button>
+                      ))}
+                    </div>
                     <div className="mt-auto flex flex-wrap items-center gap-2 pt-2 border-t border-[#d9b875]/12">
                       <button
                         type="button"
                         disabled={isUploading}
                         onClick={() => fileInputs.current[product.id]?.click()}
-                        className="gold-button inline-flex items-center gap-1.5 rounded-sm px-3 py-2 text-xs font-semibold cursor-pointer"
+                        className="gold-button inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-semibold cursor-pointer"
                       >
                         <Upload className="h-3.5 w-3.5" />
                         <span>{product.image ? 'Replace photo' : 'Upload photo'}</span>
                       </button>
-                      {product.stock <= (settings?.lowStockThreshold ?? LOW_STOCK_THRESHOLD) && (
-                        <button
-                          type="button"
-                          disabled={isUploading}
-                          onClick={() => handleQuickRestock(product, 50)}
-                          className="outline-button rounded-sm px-2.5 py-2 text-xs font-medium cursor-pointer"
-                        >
-                          +50 stock
-                        </button>
-                      )}
                       {product.image && (
                         <button
                           type="button"
                           onClick={() => handleRemovePhoto(product)}
-                          className="outline-button rounded-sm px-2.5 py-2 text-xs cursor-pointer"
+                          className="outline-button rounded-sm px-2.5 py-1.5 text-xs cursor-pointer"
                         >
                           Remove
                         </button>
@@ -1436,26 +2019,68 @@ export function AdminDashboardView({
       {/* ORDERS */}
       {tab === 'orders' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-[#c4b2b5]">
-              {orders.length} total order{orders.length === 1 ? '' : 's'} · Synced live with Staff
-              Panel · Cash on Delivery only.
-            </p>
-            <button
-              type="button"
-              onClick={() => downloadSalesCsv()}
-              className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3.5 py-2 text-xs font-medium cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Export Sales CSV</span>
-            </button>
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setOrderStatusFilter('all')}
+                className={`px-3 py-1.5 text-xs rounded-sm cursor-pointer ${
+                  orderStatusFilter === 'all'
+                    ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                    : 'border border-[#d9b875]/20 text-[#d8c7c4]'
+                }`}
+              >
+                All ({orders.length})
+              </button>
+              {ORDER_STATUS_OPTIONS.map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setOrderStatusFilter(st)}
+                  className={`px-3 py-1.5 text-xs rounded-sm cursor-pointer ${
+                    orderStatusFilter === st
+                      ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                      : 'border border-[#d9b875]/20 text-[#d8c7c4]'
+                  }`}
+                >
+                  {st} ({orders.filter((o) => o.status === st).length})
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-64">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#b8a3a7]"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={orderSearch}
+                  onChange={(e) => setOrderSearch(e.target.value)}
+                  placeholder="Search ID, buyer, phone, PIN…"
+                  className="field-input rounded-sm py-1.5 pl-8 pr-3 text-xs"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadCsvFile(`bandanas-orders-${today}.csv`, buildOrdersCsv(filteredOrders));
+                  onNotify(`Exported ${filteredOrders.length} order(s).`);
+                }}
+                className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>CSV</span>
+              </button>
+            </div>
           </div>
-          {orders.length === 0 ? (
+
+          {filteredOrders.length === 0 ? (
             <div className="surface-card rounded-sm p-12 text-center text-sm text-[#c4b2b5]">
-              No customer orders placed yet.
+              No matching orders found.
             </div>
           ) : (
-            orders.map((order) => {
+            filteredOrders.map((order) => {
               const draft = orderDrafts[order.id] || {
                 status: order.status,
                 paymentStatus: order.paymentStatus,
@@ -1472,8 +2097,8 @@ export function AdminDashboardView({
                       <span className="tabular-nums text-sm font-semibold text-[#e6cb91]">
                         {order.id}
                       </span>
-                      <span className="text-[11px] font-medium text-[#d4c2c5] border border-[#d9b875]/25 px-1.5 py-0.5 rounded-sm">
-                        COD
+                      <span className="text-[11px] font-medium text-[#d4c2c5]">
+                        · COD · {order.status}
                       </span>
                     </div>
                     <div className="text-xs text-[#b8a3a7] tabular-nums">
@@ -1499,22 +2124,38 @@ export function AdminDashboardView({
                         </span>
                       )}
                     </div>
-                    <div className="pt-2 flex flex-wrap gap-2">
+                    <div className="pt-2 flex flex-wrap gap-1.5">
                       {!isCompleted && (
-                        <button
-                          type="button"
-                          onClick={() => handleMarkDelivered(order.id)}
-                          className="gold-button inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-[11px] font-semibold cursor-pointer"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Mark Delivered</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleQuickOrderStatus(order.id, 'Packed')}
+                            className="outline-button rounded-sm px-2.5 py-1 text-[11px] cursor-pointer"
+                          >
+                            Pack
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleQuickOrderStatus(order.id, 'Out for delivery')}
+                            className="outline-button rounded-sm px-2.5 py-1 text-[11px] cursor-pointer"
+                          >
+                            Dispatch
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleQuickOrderStatus(order.id, 'Delivered')}
+                            className="gold-button inline-flex items-center gap-1 rounded-sm px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                          >
+                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            <span>Delivered</span>
+                          </button>
+                        </>
                       )}
                       {onOpenInvoice && (
                         <button
                           type="button"
                           onClick={() => onOpenInvoice(order)}
-                          className="outline-button inline-flex items-center gap-1 rounded-sm px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                          className="outline-button inline-flex items-center gap-1 rounded-sm px-2.5 py-1 text-[11px] font-medium cursor-pointer"
                         >
                           <Printer className="h-3 w-3" aria-hidden="true" />
                           <span>Print Bill</span>
@@ -1618,7 +2259,7 @@ export function AdminDashboardView({
         </div>
       )}
 
-      {/* COUPONS & FESTIVAL PROMO CODES */}
+      {/* COUPONS */}
       {tab === 'coupons' && (
         <div className="grid gap-8 lg:grid-cols-12">
           <form onSubmit={handleSaveCoupon} className="surface-card rounded-sm p-6 space-y-4 lg:col-span-5 h-fit">
@@ -1783,29 +2424,41 @@ export function AdminDashboardView({
                   <th className="py-3.5 px-5 font-medium">Product</th>
                   <th className="py-3.5 px-4 font-medium">Customer Contact</th>
                   <th className="py-3.5 px-4 font-medium">Requested</th>
-                  <th className="py-3.5 px-5 font-medium text-right">Action</th>
+                  <th className="py-3.5 px-5 font-medium text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#d9b875]/10">
-                {stockAlertRows.map((a) => (
-                  <tr key={a.id}>
-                    <td className="py-3 px-5 font-medium text-[#fff7ec]">{a.productName}</td>
-                    <td className="py-3 px-4 tabular-nums text-[#e6cb91]">{a.contact}</td>
-                    <td className="py-3 px-4 text-xs tabular-nums text-[#b8a3a7]">
-                      {new Date(a.createdAt).toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-3 px-5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteStockAlert(a.id)}
-                        className="outline-button inline-flex items-center gap-1 rounded-sm px-2.5 py-1 text-xs cursor-pointer"
-                      >
-                        <Trash2 className="h-3 w-3" aria-hidden="true" />
-                        <span>Done</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {stockAlertRows.map((a) => {
+                  const matchedProd = products.find((p) => p.id === a.productId);
+                  return (
+                    <tr key={a.id}>
+                      <td className="py-3 px-5 font-medium text-[#fff7ec]">{a.productName}</td>
+                      <td className="py-3 px-4 tabular-nums text-[#e6cb91]">{a.contact}</td>
+                      <td className="py-3 px-4 text-xs tabular-nums text-[#b8a3a7]">
+                        {new Date(a.createdAt).toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3 px-5 text-right space-x-2 whitespace-nowrap">
+                        {matchedProd && (
+                          <button
+                            type="button"
+                            onClick={() => handleQuickRestock(matchedProd, 50)}
+                            className="gold-button rounded-sm px-2.5 py-1 text-xs font-semibold cursor-pointer"
+                          >
+                            +50 Stock
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteStockAlert(a.id)}
+                          className="outline-button inline-flex items-center gap-1 rounded-sm px-2.5 py-1 text-xs cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          <span>Done</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
@@ -2080,49 +2733,88 @@ export function AdminDashboardView({
 
       {/* USERS DIRECTORY */}
       {tab === 'users' && (
-        <div className="surface-card rounded-sm overflow-x-auto">
-          <table className="w-full min-w-[680px] text-left text-sm">
-            <thead>
-              <tr className="border-b border-[#d9b875]/16 bg-[#220914] text-xs text-[#d9b875]">
-                <th className="py-3.5 px-5 font-medium">Name</th>
-                <th className="py-3.5 px-4 font-medium">Email & phone</th>
-                <th className="py-3.5 px-4 font-medium">Role</th>
-                <th className="py-3.5 px-4 font-medium">Verification</th>
-                <th className="py-3.5 px-4 font-medium text-right">Orders</th>
-                <th className="py-3.5 px-5 font-medium text-right">Spent</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#d9b875]/10">
-              {users.map((u) => (
-                <tr key={u.id}>
-                  <td className="py-3 px-5 font-medium text-[#fff7ec]">
-                    <div>{u.name}</div>
-                    {u.shopName && (
-                      <div className="text-xs text-[#e6cb91]">Dukan: {u.shopName}</div>
-                    )}
-                  </td>
-                  <td className="py-3 px-4 text-xs text-[#c9b7ba]">
-                    <div>{u.email}</div>
-                    <div className="tabular-nums">{u.phone || '—'}</div>
-                  </td>
-                  <td className="py-3 px-4 text-xs capitalize text-[#e6cb91]">{u.role}</td>
-                  <td className="py-3 px-4 text-xs text-[#d4c2c5]">
-                    {u.verified ? 'Verified' : 'Unverified'}
-                  </td>
-                  <td className="py-3 px-4 text-right tabular-nums text-[#fff7ec]">
-                    {u.orderCount}
-                  </td>
-                  <td className="py-3 px-5 text-right tabular-nums text-[#e6cb91]">
-                    {formatINR(u.totalSpent)}
-                  </td>
-                </tr>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              {(['all', 'customer', 'dukandar', 'staff', 'admin'] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setUserRoleFilter(r)}
+                  className={`px-3 py-1.5 text-xs rounded-sm cursor-pointer capitalize ${
+                    userRoleFilter === r
+                      ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                      : 'border border-[#d9b875]/20 text-[#d8c7c4]'
+                  }`}
+                >
+                  {r === 'all' ? `All (${users.length})` : r}
+                </button>
               ))}
-            </tbody>
-          </table>
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#b8a3a7]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Search name, email, phone, shop…"
+                className="field-input rounded-sm py-1.5 pl-8 pr-3 text-xs"
+              />
+            </div>
+          </div>
+          <div className="surface-card rounded-sm overflow-x-auto">
+            {filteredUsers.length === 0 ? (
+              <div className="p-10 text-center text-sm text-[#c4b2b5]">
+                No matching users found.
+              </div>
+            ) : (
+              <table className="w-full min-w-[680px] text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[#d9b875]/16 bg-[#220914] text-xs text-[#d9b875]">
+                    <th className="py-3.5 px-5 font-medium">Name</th>
+                    <th className="py-3.5 px-4 font-medium">Email &amp; phone</th>
+                    <th className="py-3.5 px-4 font-medium">Role</th>
+                    <th className="py-3.5 px-4 font-medium">Verification</th>
+                    <th className="py-3.5 px-4 font-medium text-right">Orders</th>
+                    <th className="py-3.5 px-5 font-medium text-right">Spent</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#d9b875]/10">
+                  {filteredUsers.map((u) => (
+                    <tr key={u.id}>
+                      <td className="py-3 px-5 font-medium text-[#fff7ec]">
+                        <div>{u.name}</div>
+                        {u.shopName && (
+                          <div className="text-xs text-[#e6cb91]">Dukan: {u.shopName}</div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-[#c9b7ba]">
+                        <div>{u.email}</div>
+                        <div className="tabular-nums">{u.phone || '—'}</div>
+                      </td>
+                      <td className="py-3 px-4 text-xs capitalize text-[#e6cb91]">{u.role}</td>
+                      <td className="py-3 px-4 text-xs text-[#d4c2c5]">
+                        {u.verified ? 'Verified' : 'Unverified'}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-[#fff7ec]">
+                        {u.orderCount}
+                      </td>
+                      <td className="py-3 px-5 text-right tabular-nums text-[#e6cb91]">
+                        {formatINR(u.totalSpent)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
         </div>
       )}
 
-      {/* SETTINGS & SECRETS STATUS */}
+      {/* SETTINGS & SYNC */}
       {tab === 'settings' && settings && (
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="surface-card rounded-sm p-6 space-y-3 text-sm">
@@ -2166,8 +2858,8 @@ export function AdminDashboardView({
               Firebase Cloud Sync &amp; Domain
             </h2>
             <p className="text-xs text-[#b8a3a7]">
-              Orders, Dukan USP accounts, reviews, and products sync live across every phone and
-              computer through Firebase Cloud Firestore — no Node server or .env file required.
+              Orders, Dukan USP accounts, reviews, production logs, delivery runs, reports, and
+              products sync live across every phone and computer through Firebase Cloud Firestore.
             </p>
             <div className="space-y-2.5 text-xs">
               <div className="flex items-center justify-between border-b border-[#d9b875]/10 pb-2">
@@ -2177,6 +2869,12 @@ export function AdminDashboardView({
               <div className="flex items-center justify-between border-b border-[#d9b875]/10 pb-2">
                 <span>Authentication</span>
                 <span className="text-[#e6cb91]">Google Sign-In (verified)</span>
+              </div>
+              <div className="flex items-center justify-between border-b border-[#d9b875]/10 pb-2">
+                <span>Primary Owners</span>
+                <span className="text-[#e6cb91] text-right">
+                  {BOOTSTRAPPED_ADMIN_EMAILS.join(', ')}
+                </span>
               </div>
               <div className="flex items-center justify-between">
                 <span>Custom domain setup</span>
@@ -2197,6 +2895,6 @@ export function AdminDashboardView({
           onNotify={onNotify}
         />
       )}
-    </div>
+    </DashboardShell>
   );
 }

@@ -1,4 +1,5 @@
-import type { DeliveryLog, ManufacturingLog, Order } from '../types';
+import type { DeliveryLog, ManagerReport, ManufacturingLog, Order } from '../types';
+import { csvEscape } from './storeLogic';
 
 export function getTodayIsoDate(now: Date = new Date()): string {
   const year = now.getFullYear();
@@ -20,6 +21,31 @@ export interface ManufacturingBreakdownRow {
   quantity: number;
   unit: string;
   totalCost: number;
+}
+
+export interface PaymentModeTotals {
+  cash: number;
+  upi: number;
+  mixed: number;
+  total: number;
+}
+
+export function computePaymentModeTotals(logs: DeliveryLog[]): PaymentModeTotals {
+  let cash = 0;
+  let upi = 0;
+  let mixed = 0;
+  for (const log of logs) {
+    const amount = Number(log.moneyCollected) || 0;
+    if (log.paymentMode === 'upi') upi += amount;
+    else if (log.paymentMode === 'mixed') mixed += amount;
+    else cash += amount;
+  }
+  return {
+    cash: Math.round(cash * 100) / 100,
+    upi: Math.round(upi * 100) / 100,
+    mixed: Math.round(mixed * 100) / 100,
+    total: Math.round((cash + upi + mixed) * 100) / 100,
+  };
 }
 
 export interface OperationsSummary {
@@ -134,4 +160,96 @@ export function computeOperationsSummary(
     deliveredOrders,
     pendingOrders,
   };
+}
+
+export function buildManufacturingCsv(logs: ManufacturingLog[]): string {
+  const header = ['Log ID', 'Date', 'Product', 'Quantity', 'Unit', 'Unit Cost', 'Total Cost', 'Logged By', 'Notes'];
+  const rows = logs.map((l) => [
+    csvEscape(l.id),
+    csvEscape(l.date),
+    csvEscape(l.productName),
+    String(l.quantity),
+    csvEscape(l.unit),
+    String(l.unitCost),
+    String(l.totalCost),
+    csvEscape(l.loggedByName),
+    csvEscape(l.notes),
+  ]);
+  return [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+}
+
+export function buildDeliveryCsv(logs: DeliveryLog[]): string {
+  const header = ['Log ID', 'Date', 'Order ID', 'Recipient', 'Delivered Items', 'Delivered Qty', 'Left Qty', 'Minutes', 'Money Collected', 'Mode', 'Logged By', 'Notes'];
+  const rows = logs.map((l) => [
+    csvEscape(l.id),
+    csvEscape(l.date),
+    csvEscape(l.orderId || ''),
+    csvEscape(l.recipientName || ''),
+    csvEscape(l.itemsSummary),
+    String(l.deliveredQty),
+    String(l.pendingQty),
+    String(l.timeTakenMinutes),
+    String(l.moneyCollected),
+    csvEscape(l.paymentMode),
+    csvEscape(l.loggedByName),
+    csvEscape(l.notes),
+  ]);
+  return [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+}
+
+export function buildManagerReportsCsv(reports: ManagerReport[]): string {
+  const header = ['Report ID', 'Date', 'Period', 'Revenue', 'Cash Collected', 'Mfg Cost', 'Extra Expenses', 'Profit', 'Mfg Units', 'Delivered Qty', 'Left Qty', 'Delivery Mins', 'Orders Done', 'Orders Total', 'Status', 'Sent By', 'Notes'];
+  const rows = reports.map((r) => [
+    csvEscape(r.id),
+    csvEscape(r.date),
+    csvEscape(r.periodLabel),
+    String(r.totalRevenue),
+    String(r.cashCollected),
+    String(r.manufacturingCost),
+    String(r.extraExpenses),
+    String(r.totalProfit),
+    String(r.totalManufacturedUnits),
+    String(r.totalDeliveredQty),
+    String(r.totalLeftToDeliver),
+    String(r.totalDeliveryMinutes),
+    String(r.deliveredOrders),
+    String(r.totalOrders),
+    csvEscape(r.status),
+    csvEscape(r.sentByName),
+    csvEscape(r.notes),
+  ]);
+  return [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+}
+
+export function buildOrdersCsv(orders: Order[]): string {
+  const header = ['Order ID', 'Created At', 'Customer', 'Phone', 'City', 'PIN', 'Items', 'Subtotal', 'Discount', 'Tip', 'Total', 'Status', 'Payment Status', 'Assigned To'];
+  const rows = orders.map((o) => [
+    csvEscape(o.id),
+    csvEscape(o.createdAt),
+    csvEscape(o.delivery.recipient),
+    csvEscape(o.delivery.phone),
+    csvEscape(o.delivery.city),
+    csvEscape(o.delivery.pin),
+    csvEscape(o.items.map((i) => `${i.name} x${i.quantity}`).join('; ')),
+    String(o.subtotal),
+    String(o.couponDiscount || 0),
+    String(o.tip || 0),
+    String(o.total),
+    csvEscape(o.status),
+    csvEscape(o.paymentStatus),
+    csvEscape(o.assignedTo),
+  ]);
+  return [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+}
+
+export function downloadCsvFile(filename: string, csvContent: string): void {
+  const blob = new Blob([`\uFEFF${csvContent}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

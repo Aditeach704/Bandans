@@ -3,16 +3,22 @@ import {
   AlertTriangle,
   BarChart3,
   Bell,
+  Box,
   CheckCircle2,
+  ClipboardList,
+  Clock,
+  Download,
   ExternalLink,
   Factory,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
   MapPin,
   Package,
   Printer,
   RefreshCw,
   Search,
+  ShoppingCart,
   Trash2,
   Truck,
   User as UserIcon,
@@ -27,6 +33,7 @@ import type {
   OrderStatus,
   PaymentStatus,
   Product,
+  ProductCategory,
   StaffDepartment,
   StaffSummary,
   StockAlert,
@@ -47,6 +54,15 @@ import {
   updateStaffOrder,
 } from '../utils/api';
 import {
+  buildDeliveryCsv,
+  buildManufacturingCsv,
+  buildOrdersCsv,
+  computeOperationsSummary,
+  downloadCsvFile,
+  formatDurationMinutes,
+  getTodayIsoDate,
+} from '../utils/operationsLogic';
+import {
   buildGoogleMapsUrl,
   formatINR,
   formatProductPriceDisplay,
@@ -54,6 +70,7 @@ import {
   getLowStockSummary,
   LOW_STOCK_THRESHOLD,
 } from '../utils/storeLogic';
+import { DashboardShell, type DrawerNavGroup, type DrawerQuickAction } from './DashboardShell';
 import { ProductArtwork } from './ProductArtwork';
 import { ProfileSecuritySection } from './ProfileSecuritySection';
 import { SalesInsightsSection } from './SalesInsightsSection';
@@ -73,7 +90,10 @@ interface StaffDashboardViewProps {
 
 type StaffTab =
   | 'workstation'
+  | 'manufacturing'
+  | 'delivery_log'
   | 'orders'
+  | 'reports'
   | 'sales'
   | 'inventory'
   | 'alerts'
@@ -91,21 +111,21 @@ const ROLE_CARDS: {
     id: 'manufacturer',
     title: 'Manufacturer',
     subtitle: 'Daily production & batch logs',
-    highlights: 'Add what was manufactured today, quantity made, unit cost, and batch notes.',
+    highlights: 'Add what was manufactured today, quantity made, unit cost, quick presets, and batch notes.',
     Icon: Factory,
   },
   {
     id: 'delivery',
     title: 'Delivery',
     subtitle: 'Runs, orders & cash collection',
-    highlights: 'Log delivered items, left to deliver, time taken, money collected, and live orders.',
+    highlights: 'Log delivered items, left to deliver, time taken, money collected, and manage live orders.',
     Icon: Truck,
   },
   {
     id: 'manager',
     title: 'Manager',
     subtitle: 'Revenue, profit & Admin report',
-    highlights: 'View all combined data (revenue, profit, generation) and send reports to Admin.',
+    highlights: 'View all combined data (revenue, profit, generation, deliveries) and send reports to Admin.',
     Icon: LayoutDashboard,
   },
 ];
@@ -132,12 +152,21 @@ export function StaffDashboardView({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  // Filters
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
   const [query, setQuery] = useState('');
+  const [invQuery, setInvQuery] = useState('');
+  const [invCategory, setInvCategory] = useState<'all' | ProductCategory>('all');
+  const [invStockFilter, setInvStockFilter] = useState<'all' | 'low' | 'out'>('all');
+  const [custQuery, setCustQuery] = useState('');
+  const [custRoleFilter, setCustRoleFilter] = useState<'all' | 'customer' | 'dukandar'>('all');
+
   const [drafts, setDrafts] = useState<
     Record<string, { status: OrderStatus; paymentStatus: PaymentStatus; assignedTo: string }>
   >({});
   const [savingId, setSavingId] = useState<string | null>(null);
+
+  const today = getTodayIsoDate();
 
   const syncDrafts = (list: Order[]) => {
     const next: Record<
@@ -238,6 +267,16 @@ export function StaffDashboardView({
     });
   }, []);
 
+  const todayOps = useMemo(
+    () => computeOperationsSummary(orders, manufacturingLogs, deliveryLogs, 0, today),
+    [orders, manufacturingLogs, deliveryLogs, today]
+  );
+
+  const pendingOrdersCount = useMemo(
+    () => orders.filter((o) => o.status !== 'Delivered' && o.status !== 'Cancelled').length,
+    [orders]
+  );
+
   const filteredOrders = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return orders.filter((o) => {
@@ -258,6 +297,32 @@ export function StaffDashboardView({
       return text.includes(needle);
     });
   }, [orders, statusFilter, query]);
+
+  const filteredInventory = useMemo(() => {
+    const needle = invQuery.trim().toLowerCase();
+    return inventory.filter((p) => {
+      if (invCategory !== 'all' && p.category !== invCategory) return false;
+      if (invStockFilter === 'out' && p.stock > 0) return false;
+      if (invStockFilter === 'low' && (p.stock <= 0 || p.stock > LOW_STOCK_THRESHOLD)) return false;
+      if (!needle) return true;
+      return [p.name, p.description, p.pack, getCategoryLabel(p.category)]
+        .join(' ')
+        .toLowerCase()
+        .includes(needle);
+    });
+  }, [inventory, invQuery, invCategory, invStockFilter]);
+
+  const filteredCustomers = useMemo(() => {
+    const needle = custQuery.trim().toLowerCase();
+    return customers.filter((c) => {
+      if (custRoleFilter !== 'all' && c.role !== custRoleFilter) return false;
+      if (!needle) return true;
+      return [c.name, c.email, c.phone || '', c.shopName || '']
+        .join(' ')
+        .toLowerCase()
+        .includes(needle);
+    });
+  }, [customers, custQuery, custRoleFilter]);
 
   const handleSaveOrder = async (orderId: string) => {
     const draft = drafts[orderId];
@@ -288,13 +353,12 @@ export function StaffDashboardView({
     }
   };
 
-  const handleMarkDelivered = async (orderId: string) => {
+  const handleQuickStatus = async (orderId: string, status: OrderStatus) => {
     setSavingId(orderId);
     try {
-      const updated = await updateStaffOrder(orderId, {
-        status: 'Delivered',
-        paymentStatus: 'Paid',
-      });
+      const patch: { status: OrderStatus; paymentStatus?: PaymentStatus } = { status };
+      if (status === 'Delivered') patch.paymentStatus = 'Paid';
+      const updated = await updateStaffOrder(orderId, patch);
       setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
       setDrafts((prev) => ({
         ...prev,
@@ -306,9 +370,13 @@ export function StaffDashboardView({
       }));
       const freshSummary = await fetchStaffSummary();
       setSummary(freshSummary);
-      onNotify(`Order ${updated.id} marked Delivered — Admin has been notified.`);
+      onNotify(
+        status === 'Delivered'
+          ? `Order ${updated.id} marked Delivered — Admin notified.`
+          : `Order ${updated.id} updated to ${status}.`
+      );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not mark order delivered.', true);
+      onNotify(err instanceof Error ? err.message : 'Could not update order status.', true);
     } finally {
       setSavingId(null);
     }
@@ -367,22 +435,35 @@ export function StaffDashboardView({
           ))}
         </div>
 
-        <div className="relative w-full lg:w-72">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#b8a3a7]"
-            aria-hidden="true"
-          />
-          <label htmlFor="staff-order-search" className="sr-only">
-            Search orders
-          </label>
-          <input
-            id="staff-order-search"
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search ID, name, phone, PIN…"
-            className="field-input rounded-sm py-2 pl-9 pr-3 text-xs"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-full sm:w-64">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#b8a3a7]"
+              aria-hidden="true"
+            />
+            <label htmlFor="staff-order-search" className="sr-only">
+              Search orders
+            </label>
+            <input
+              id="staff-order-search"
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search ID, name, phone, PIN…"
+              className="field-input rounded-sm py-2 pl-9 pr-3 text-xs"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              downloadCsvFile(`bandanas-orders-${today}.csv`, buildOrdersCsv(filteredOrders));
+              onNotify(`Exported ${filteredOrders.length} order(s) to CSV.`);
+            }}
+            className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-2 text-xs font-medium cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>CSV</span>
+          </button>
         </div>
       </div>
 
@@ -529,6 +610,27 @@ export function StaffDashboardView({
 
                   <div className="space-y-3 lg:col-span-4 lg:border-l lg:border-[#d9b875]/12 lg:pl-6">
                     <div className="text-xs font-medium text-[#d9b875]">Fulfillment controls</div>
+
+                    {order.status !== 'Delivered' && order.status !== 'Cancelled' && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {(['Confirmed', 'Packed', 'Out for delivery'] as OrderStatus[]).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            disabled={savingId === order.id || order.status === st}
+                            onClick={() => handleQuickStatus(order.id, st)}
+                            className={`px-2.5 py-1 text-[11px] rounded-sm cursor-pointer disabled:opacity-45 ${
+                              order.status === st
+                                ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                                : 'outline-button'
+                            }`}
+                          >
+                            {st === 'Out for delivery' ? 'Dispatch' : st}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
                       <div>
                         <label
@@ -627,7 +729,7 @@ export function StaffDashboardView({
                       <button
                         type="button"
                         disabled={savingId === order.id}
-                        onClick={() => handleMarkDelivered(order.id)}
+                        onClick={() => handleQuickStatus(order.id, 'Delivered')}
                         className="gold-button w-full inline-flex items-center justify-center gap-1.5 rounded-sm py-2.5 text-xs font-semibold cursor-pointer"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -644,428 +746,868 @@ export function StaffDashboardView({
     </div>
   );
 
-  return (
-    <div className="mx-auto max-w-7xl px-6 py-10 md:py-14 space-y-8">
-      {/* Header */}
-      <div className="flex flex-col gap-5 border-b border-[#d9b875]/18 pb-6 lg:flex-row lg:items-end lg:justify-between">
-        <div className="space-y-1.5">
-          <div className="text-xs tracking-[0.08em] text-[#d9b875]">
-            Staff Operations Desk · Signed in as {user.name}
-          </div>
-          <h1 className="font-display text-4xl font-medium text-[#fff7ec]">
-            {department === 'manufacturer'
-              ? 'Manufacturer Workstation'
-              : department === 'delivery'
-              ? 'Delivery Workstation'
-              : department === 'manager'
-              ? 'Manager Command Hub'
-              : 'Choose Your Staff Role'}
-          </h1>
-          <p className="text-sm text-[#c4b2b5]">
-            {department === null
-              ? 'Select one of the 3 options below to open your daily workspace.'
-              : `Live cloud workspace · Switched to ${department.charAt(0).toUpperCase() + department.slice(1)}`}
-            {summary?.serverTime && (
-              <> · Refreshed {new Date(summary.serverTime).toLocaleTimeString('en-IN')}</>
-            )}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            disabled={refreshing}
-            onClick={() => loadAll(true)}
-            className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3.5 py-2 text-xs font-medium cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
-          <button
-            type="button"
-            onClick={onLogout}
-            className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3.5 py-2 text-xs font-medium cursor-pointer"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>Sign out</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 3-Option Role Selector right after Login */}
-      {department === null ? (
-        <div className="space-y-6">
-          <div className="grid gap-5 md:grid-cols-3">
-            {ROLE_CARDS.map(({ id, title, subtitle, highlights, Icon }, idx) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => selectDepartment(id)}
-                className="surface-card group rounded-md p-7 text-left space-y-4 border border-[#d9b875]/25 hover:border-[#d9b875] transition-colors cursor-pointer flex flex-col"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="inline-flex h-12 w-12 items-center justify-center rounded-sm border border-[#d9b875]/35 bg-[#2a0c19] text-[#e6cb91]">
-                    <Icon className="h-6 w-6" aria-hidden="true" />
-                  </div>
-                  <span className="text-xs font-semibold tracking-[0.08em] text-[#d9b875]">
-                    Option {idx + 1}
-                  </span>
-                </div>
-                <div className="space-y-1">
-                  <h2 className="font-display text-3xl font-medium text-[#fff7ec] group-hover:text-[#e6cb91] transition-colors">
-                    {title}
-                  </h2>
-                  <div className="text-xs font-medium text-[#d9b875]">{subtitle}</div>
-                </div>
-                <p className="text-xs leading-relaxed text-[#c9b7ba] flex-1">{highlights}</p>
-                <div className="gold-button w-full rounded-sm py-2.5 text-center text-xs font-semibold">
-                  Open {title} Panel →
-                </div>
-              </button>
-            ))}
+  // ---------- 3-OPTION ROLE SELECTOR SCREEN ----------
+  if (department === null) {
+    return (
+      <div className="mx-auto max-w-7xl px-5 py-10 md:py-14 space-y-8">
+        <div className="flex flex-col gap-5 border-b border-[var(--line)] pb-6 lg:flex-row lg:items-end lg:justify-between">
+          <div className="space-y-1.5">
+            <div className="text-xs tracking-[0.06em] text-[var(--accent-gold)]">
+              Staff Operations Desk · Signed in as {user.name}
+            </div>
+            <h1 className="font-display text-4xl font-semibold text-[var(--ink-primary)]">
+              Choose Your Staff Role
+            </h1>
+            <p className="text-sm text-[var(--ink-muted)]">
+              Select one of the 3 options below to open your full sidebar drawer workspace.
+              {summary?.serverTime && (
+                <> · Synced {new Date(summary.serverTime).toLocaleTimeString('en-IN')}</>
+              )}
+            </p>
           </div>
 
-          <div className="surface-card rounded-sm p-5 grid gap-4 grid-cols-2 lg:grid-cols-4 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => loadAll(true)}
+              className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3.5 py-2 text-xs font-medium cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3.5 py-2 text-xs font-medium cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Sign out</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid gap-5 md:grid-cols-3">
+          {ROLE_CARDS.map(({ id, title, subtitle, highlights, Icon }, idx) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => selectDepartment(id)}
+              className="surface-card group rounded-md p-7 text-left space-y-4 border border-[#d9b875]/25 hover:border-[#d9b875] transition-colors cursor-pointer flex flex-col"
+            >
+              <div className="flex items-center justify-between">
+                <div className="inline-flex h-12 w-12 items-center justify-center rounded-sm border border-[#d9b875]/35 bg-[#2a0c19] text-[#e6cb91]">
+                  <Icon className="h-6 w-6" aria-hidden="true" />
+                </div>
+                <span className="text-xs font-semibold tracking-[0.06em] text-[#d9b875]">
+                  Option {idx + 1}
+                </span>
+              </div>
+              <div className="space-y-1">
+                <h2 className="font-display text-3xl font-medium text-[#fff7ec] group-hover:text-[#e6cb91] transition-colors">
+                  {title}
+                </h2>
+                <div className="text-xs font-medium text-[#d9b875]">{subtitle}</div>
+              </div>
+              <p className="text-xs leading-relaxed text-[#c9b7ba] flex-1">{highlights}</p>
+              <div className="gold-button w-full rounded-sm py-2.5 text-center text-xs font-semibold">
+                Open {title} Drawer →
+              </div>
+            </button>
+          ))}
+        </div>
+
+        {/* Live Daily Snapshot */}
+        <div className="surface-card rounded-sm p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-2xl font-medium text-[#fff7ec]">
+              Today&apos;s Live Operations Snapshot
+            </h2>
+            <span className="text-xs tabular-nums text-[#b8a3a7]">{today}</span>
+          </div>
+          <div className="grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-6 text-xs">
             <div>
-              <div className="text-[#b8a3a7]">Live Store Orders</div>
+              <div className="text-[#b8a3a7]">Revenue Today</div>
               <div className="mt-1 font-display text-2xl tabular-nums text-[#fff7ec]">
-                {orders.length}
+                {formatINR(todayOps.totalRevenue)}
               </div>
             </div>
             <div>
-              <div className="text-[#b8a3a7]">Production Logs</div>
+              <div className="text-[#b8a3a7]">Cash Collected</div>
               <div className="mt-1 font-display text-2xl tabular-nums text-[#e6cb91]">
-                {manufacturingLogs.length}
+                {formatINR(todayOps.cashCollected)}
               </div>
             </div>
             <div>
-              <div className="text-[#b8a3a7]">Delivery Logs</div>
+              <div className="text-[#b8a3a7]">Units Made Today</div>
+              <div className="mt-1 font-display text-2xl tabular-nums text-[#e6cb91]">
+                {todayOps.totalManufacturedUnits}
+              </div>
+            </div>
+            <div>
+              <div className="text-[#b8a3a7]">Delivered / Left</div>
               <div className="mt-1 font-display text-2xl tabular-nums text-[#7ed9a6]">
-                {deliveryLogs.length}
+                {todayOps.totalDeliveredQty} / {todayOps.totalLeftToDeliver}
               </div>
             </div>
             <div>
-              <div className="text-[#b8a3a7]">Reports Sent to Admin</div>
+              <div className="text-[#b8a3a7]">Pending Orders</div>
               <div className="mt-1 font-display text-2xl tabular-nums text-[#fff7ec]">
+                {pendingOrdersCount}
+              </div>
+            </div>
+            <div>
+              <div className="text-[#b8a3a7]">Reports Sent</div>
+              <div className="mt-1 font-display text-2xl tabular-nums text-[#e6cb91]">
                 {managerReports.length}
               </div>
             </div>
           </div>
+
+          <div className="flex flex-wrap gap-2 border-t border-[#d9b875]/14 pt-4">
+            <button
+              type="button"
+              onClick={() => {
+                setDepartment('delivery');
+                setTab('orders');
+                setStatusFilter('all');
+              }}
+              className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs cursor-pointer"
+            >
+              <ShoppingCart className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Open Orders Queue ({orders.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDepartment('manager');
+                setTab('sales');
+              }}
+              className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs cursor-pointer"
+            >
+              <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Sales &amp; Best Sellers</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDepartment('manufacturer');
+                setTab('inventory');
+              }}
+              className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs cursor-pointer"
+            >
+              <Box className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Inventory ({inventory.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDepartment('manager');
+                setTab('alerts');
+              }}
+              className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs cursor-pointer"
+            >
+              <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Stock Alerts ({stockAlertRows.length})</span>
+            </button>
+          </div>
         </div>
-      ) : (
+      </div>
+    );
+  }
+
+  // ---------- FULL SIDEBAR DRAWER WORKSPACE ----------
+  const pageTitleMap: Record<StaffTab, string> = {
+    workstation:
+      department === 'manufacturer'
+        ? 'Manufacturer Workstation'
+        : department === 'delivery'
+        ? 'Delivery Workstation'
+        : 'Manager Command Hub',
+    manufacturing: 'Production Logs',
+    delivery_log: 'Delivery Runs & Cash',
+    orders: 'Online Orders Queue',
+    reports: 'Reports Sent to Admin',
+    sales: 'Sales & Best Sellers',
+    inventory: 'Inventory & Stock',
+    alerts: 'Customer Stock Alerts',
+    customers: 'Customers & Dukan Directory',
+    profile: 'My Profile & Security',
+  };
+
+  const drawerGroups: DrawerNavGroup[] = [
+    {
+      title: 'Daily Operations',
+      items: [
+        {
+          id: 'workstation',
+          label:
+            department === 'manufacturer'
+              ? 'Production Desk'
+              : department === 'delivery'
+              ? 'Delivery Desk'
+              : 'Manager Hub',
+          icon:
+            department === 'manufacturer'
+              ? Factory
+              : department === 'delivery'
+              ? Truck
+              : LayoutDashboard,
+          active: tab === 'workstation',
+          onClick: () => setTab('workstation'),
+        },
+        {
+          id: 'manufacturing',
+          label: 'All Production Logs',
+          icon: Factory,
+          count: manufacturingLogs.length,
+          active: tab === 'manufacturing',
+          onClick: () => setTab('manufacturing'),
+        },
+        {
+          id: 'delivery_log',
+          label: 'All Delivery Logs',
+          icon: Truck,
+          count: deliveryLogs.length,
+          active: tab === 'delivery_log',
+          onClick: () => setTab('delivery_log'),
+        },
+        {
+          id: 'orders',
+          label: 'Online Orders Queue',
+          icon: Package,
+          count: orders.length,
+          active: tab === 'orders' && statusFilter === 'all',
+          onClick: () => {
+            setStatusFilter('all');
+            setTab('orders');
+          },
+        },
+        {
+          id: 'pending_orders',
+          label: 'Pending Deliveries',
+          icon: Clock,
+          count: pendingOrdersCount,
+          highlight: true,
+          active: tab === 'orders' && statusFilter === 'Out for delivery',
+          onClick: () => {
+            setStatusFilter('Out for delivery');
+            setTab('orders');
+          },
+        },
+      ],
+    },
+    {
+      title: 'Reports & Insights',
+      items: [
+        {
+          id: 'reports',
+          label: 'Manager Reports',
+          icon: ClipboardList,
+          count: managerReports.length,
+          active: tab === 'reports',
+          onClick: () => setTab('reports'),
+        },
+        {
+          id: 'sales',
+          label: 'Sales & Best Sellers',
+          icon: BarChart3,
+          active: tab === 'sales',
+          onClick: () => setTab('sales'),
+        },
+      ],
+    },
+    {
+      title: 'Catalog & Customers',
+      items: [
+        {
+          id: 'inventory',
+          label: 'Inventory & Stock',
+          icon: Box,
+          count: inventory.length,
+          highlight: lowStockTotal > 0,
+          active: tab === 'inventory',
+          onClick: () => setTab('inventory'),
+        },
+        {
+          id: 'alerts',
+          label: 'Stock Alerts',
+          icon: Bell,
+          count: stockAlertRows.length,
+          highlight: stockAlertRows.length > 0,
+          active: tab === 'alerts',
+          onClick: () => setTab('alerts'),
+        },
+        {
+          id: 'customers',
+          label: 'Customers & Dukan',
+          icon: Users,
+          count: customers.length,
+          active: tab === 'customers',
+          onClick: () => setTab('customers'),
+        },
+      ],
+    },
+    {
+      title: 'Account',
+      items: [
+        {
+          id: 'profile',
+          label: 'My Profile',
+          icon: UserIcon,
+          active: tab === 'profile',
+          onClick: () => setTab('profile'),
+        },
+      ],
+    },
+  ];
+
+  const drawerQuickActions: DrawerQuickAction[] = [
+    {
+      id: 'exp-mfg',
+      label: 'Export Production CSV',
+      icon: Download,
+      onClick: () => {
+        downloadCsvFile(`bandanas-manufacturing-${today}.csv`, buildManufacturingCsv(manufacturingLogs));
+        onNotify(`Exported ${manufacturingLogs.length} production entries.`);
+      },
+    },
+    {
+      id: 'exp-del',
+      label: 'Export Delivery CSV',
+      icon: Download,
+      onClick: () => {
+        downloadCsvFile(`bandanas-delivery-${today}.csv`, buildDeliveryCsv(deliveryLogs));
+        onNotify(`Exported ${deliveryLogs.length} delivery entries.`);
+      },
+    },
+    {
+      id: 'exp-ord',
+      label: 'Export Orders CSV',
+      icon: Download,
+      onClick: () => {
+        downloadCsvFile(`bandanas-orders-${today}.csv`, buildOrdersCsv(orders));
+        onNotify(`Exported ${orders.length} order(s).`);
+      },
+    },
+    {
+      id: 'print',
+      label: 'Print Current View',
+      icon: Printer,
+      onClick: () => window.print(),
+    },
+    {
+      id: 'signout',
+      label: 'Sign out',
+      icon: LogOut,
+      variant: 'danger',
+      onClick: onLogout,
+    },
+  ];
+
+  const topDrawerSlot = (
+    <div className="space-y-1.5">
+      <div className="px-1 text-[10px] font-semibold tracking-[0.04em] text-[var(--ink-muted)]">
+        Switch Staff Role (3 Options)
+      </div>
+      <div className="grid grid-cols-1 gap-1">
+        {ROLE_CARDS.map(({ id, title, Icon }, idx) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => selectDepartment(id)}
+            className={`flex items-center justify-between rounded-sm px-2.5 py-2 text-xs font-medium cursor-pointer transition-colors ${
+              department === id
+                ? 'border border-[var(--accent)] bg-[var(--accent-gold-bg)] text-[var(--accent)] font-semibold'
+                : 'border border-[var(--line)] text-[var(--ink-secondary)] hover:border-[var(--accent)]'
+            }`}
+          >
+            <span className="inline-flex items-center gap-2">
+              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {idx + 1}. {title}
+              </span>
+            </span>
+            {department === id && <span className="text-[10px]">Active</span>}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => setDepartment(null)}
+          className="flex items-center justify-center gap-1.5 rounded-sm border border-[var(--line)] py-1.5 text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:border-[var(--accent)] cursor-pointer mt-0.5"
+        >
+          <LayoutGrid className="h-3 w-3" aria-hidden="true" />
+          <span>All 3 Role Cards</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <DashboardShell
+      portalLabel="Staff Panel"
+      userName={user.name}
+      userEmail={user.email}
+      roleLabel={department.charAt(0).toUpperCase() + department.slice(1)}
+      pageTitle={pageTitleMap[tab]}
+      pageSubtitle={
+        summary?.serverTime
+          ? `Live cloud sync · Refreshed ${new Date(summary.serverTime).toLocaleTimeString('en-IN')}`
+          : 'Live cloud operations desk'
+      }
+      topDrawerSlot={topDrawerSlot}
+      groups={drawerGroups}
+      quickActions={drawerQuickActions}
+      onRefresh={() => loadAll(true)}
+      refreshing={refreshing}
+      toolbarActions={
         <>
-          {/* Compact 3-Mode Switcher Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[#d9b875]/20 bg-[#220914] p-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              {ROLE_CARDS.map(({ id, title, Icon }) => (
+          <button
+            type="button"
+            onClick={() => {
+              setDepartment('manager');
+              setTab('workstation');
+            }}
+            className="gold-button inline-flex items-center gap-1.5 rounded-sm px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+          >
+            <LayoutDashboard className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Manager Hub</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDepartment(null)}
+            className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-2 text-xs font-medium cursor-pointer whitespace-nowrap"
+          >
+            <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Switch Role</span>
+          </button>
+        </>
+      }
+    >
+      {/* ACTIVE WORKSTATION */}
+      {tab === 'workstation' && department === 'manufacturer' && (
+        <ManufacturerPanel
+          user={user}
+          products={inventory}
+          logs={manufacturingLogs}
+          onLogsChange={setManufacturingLogs}
+          onNotify={onNotify}
+        />
+      )}
+
+      {tab === 'workstation' && department === 'delivery' && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDeliveryView('log')}
+              className={`px-4 py-2 text-xs font-semibold rounded-sm cursor-pointer ${
+                deliveryView === 'log'
+                  ? 'bg-[#d9b875] text-[#1a0710]'
+                  : 'border border-[#d9b875]/25 text-[#dfd0cc]'
+              }`}
+            >
+              Daily Delivery Log ({deliveryLogs.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setDeliveryView('orders')}
+              className={`px-4 py-2 text-xs font-semibold rounded-sm cursor-pointer ${
+                deliveryView === 'orders'
+                  ? 'bg-[#d9b875] text-[#1a0710]'
+                  : 'border border-[#d9b875]/25 text-[#dfd0cc]'
+              }`}
+            >
+              Online Orders Queue ({orders.length})
+            </button>
+          </div>
+          {deliveryView === 'log' ? (
+            <DeliveryLogPanel
+              user={user}
+              orders={orders}
+              logs={deliveryLogs}
+              onLogsChange={setDeliveryLogs}
+              onNotify={onNotify}
+            />
+          ) : (
+            renderOrdersQueue()
+          )}
+        </div>
+      )}
+
+      {tab === 'workstation' && department === 'manager' && (
+        <ManagerHubPanel
+          orders={orders}
+          manufacturingLogs={manufacturingLogs}
+          deliveryLogs={deliveryLogs}
+          reports={managerReports}
+          onReportsChange={setManagerReports}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* Dedicated Drawer Sections */}
+      {tab === 'manufacturing' && (
+        <ManufacturerPanel
+          user={user}
+          products={inventory}
+          logs={manufacturingLogs}
+          onLogsChange={setManufacturingLogs}
+          onNotify={onNotify}
+        />
+      )}
+
+      {tab === 'delivery_log' && (
+        <DeliveryLogPanel
+          user={user}
+          orders={orders}
+          logs={deliveryLogs}
+          onLogsChange={setDeliveryLogs}
+          onNotify={onNotify}
+        />
+      )}
+
+      {tab === 'orders' && renderOrdersQueue()}
+
+      {tab === 'reports' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-[#c4b2b5]">
+              All summary reports sent to Admin from Manager Hub ({managerReports.length}).
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setDepartment('manager');
+                setTab('workstation');
+              }}
+              className="gold-button rounded-sm px-3.5 py-2 text-xs font-semibold cursor-pointer"
+            >
+              Create &amp; Send New Report
+            </button>
+          </div>
+          <div className="surface-card rounded-sm overflow-x-auto">
+            {managerReports.length === 0 ? (
+              <div className="p-10 text-center text-sm text-[#c4b2b5]">
+                No reports sent yet. Open Manager Hub to send the first report to Admin.
+              </div>
+            ) : (
+              <table className="w-full min-w-[700px] text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#d9b875]/16 bg-[#220914] text-[#d9b875]">
+                    <th className="py-3 px-4 font-medium">Report</th>
+                    <th className="py-3 px-4 font-medium text-right">Revenue</th>
+                    <th className="py-3 px-4 font-medium text-right">Profit</th>
+                    <th className="py-3 px-4 font-medium text-right">Cash</th>
+                    <th className="py-3 px-4 font-medium text-right">Made</th>
+                    <th className="py-3 px-4 font-medium text-right">Del Time</th>
+                    <th className="py-3 px-4 font-medium">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#d9b875]/10">
+                  {managerReports.map((r) => (
+                    <tr key={r.id}>
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-[#fff7ec]">{r.periodLabel}</div>
+                        <div className="text-[11px] text-[#b8a3a7] tabular-nums">
+                          {r.id} · {r.date} · {r.sentByName}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-[#fff7ec]">
+                        {formatINR(r.totalRevenue)}
+                      </td>
+                      <td
+                        className={`py-3 px-4 text-right tabular-nums font-semibold ${
+                          r.totalProfit >= 0 ? 'text-[#7ed9a6]' : 'text-[#f0a8a8]'
+                        }`}
+                      >
+                        {formatINR(r.totalProfit)}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-[#e6cb91]">
+                        {formatINR(r.cashCollected)}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-[#e6cb91]">
+                        {r.totalManufacturedUnits}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-[#d8c7c4]">
+                        {formatDurationMinutes(r.totalDeliveryMinutes)}
+                      </td>
+                      <td className="py-3 px-4">
+                        <span
+                          className={
+                            r.status === 'Reviewed' ? 'text-[#7ed9a6]' : 'text-[#e6cb91]'
+                          }
+                        >
+                          {r.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'sales' && <SalesInsightsSection orders={orders} />}
+
+      {tab === 'inventory' && (
+        <div className="space-y-4">
+          {lowStockTotal > 0 && (
+            <div
+              role="alert"
+              className="rounded-sm border border-[#e08c8c]/45 bg-[#2e0e18] px-4 py-3 text-xs text-[#f3d1d1] flex flex-wrap items-center gap-2"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                Low stock alert: {stockAlerts.outOfStock.length} out of stock ·{' '}
+                {stockAlerts.lowStock.length} low (≤ {LOW_STOCK_THRESHOLD} pcs). Notify Admin to
+                restock.
+              </span>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'all', label: 'All Categories' },
+                  { id: 'agarbatti', label: 'Agarbatti' },
+                  { id: 'dhoop', label: 'Dhoop' },
+                  { id: 'dhuno', label: 'Pink Pack' },
+                  { id: 'puja', label: 'Puja' },
+                  { id: 'combo', label: 'Combos' },
+                ] as { id: 'all' | ProductCategory; label: string }[]
+              ).map((c) => (
                 <button
-                  key={id}
+                  key={c.id}
                   type="button"
-                  onClick={() => selectDepartment(id)}
-                  className={`inline-flex items-center gap-2 rounded-sm px-4 py-2 text-xs font-semibold cursor-pointer transition-colors ${
-                    department === id && tab === 'workstation'
-                      ? 'bg-[#d9b875] text-[#1a0710]'
-                      : 'border border-[#d9b875]/20 text-[#dfd0cc] hover:border-[#d9b875]/60'
+                  onClick={() => setInvCategory(c.id)}
+                  className={`px-3 py-1.5 text-xs rounded-sm cursor-pointer ${
+                    invCategory === c.id
+                      ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                      : 'border border-[#d9b875]/20 text-[#d8c7c4]'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{title}</span>
+                  {c.label}
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={() => setDepartment(null)}
-              className="text-xs text-[#e6cb91] hover:underline cursor-pointer px-2"
-            >
-              All 3 Options
-            </button>
-          </div>
-
-          {/* Secondary Utility Tabs */}
-          <div className="flex flex-wrap items-center gap-2 border-b border-[#d9b875]/14 pb-4">
-            {[
-              {
-                id: 'workstation' as StaffTab,
-                label:
-                  department === 'manufacturer'
-                    ? 'Production Desk'
-                    : department === 'delivery'
-                    ? 'Delivery Desk'
-                    : 'Manager Hub & Report',
-                Icon:
-                  department === 'manufacturer'
-                    ? Factory
-                    : department === 'delivery'
-                    ? Truck
-                    : LayoutDashboard,
-              },
-              { id: 'orders' as StaffTab, label: `Orders Queue (${orders.length})`, Icon: Package },
-              { id: 'sales' as StaffTab, label: 'Sales & Best Sellers', Icon: BarChart3 },
-              {
-                id: 'inventory' as StaffTab,
-                label: `Inventory (${inventory.length})`,
-                Icon: Package,
-              },
-              {
-                id: 'alerts' as StaffTab,
-                label: `Stock Alerts (${stockAlertRows.length})`,
-                Icon: Bell,
-              },
-              {
-                id: 'customers' as StaffTab,
-                label: `Customers (${customers.length})`,
-                Icon: Users,
-              },
-              { id: 'profile' as StaffTab, label: 'My Profile', Icon: UserIcon },
-            ].map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                className={`inline-flex items-center gap-2 rounded-sm px-3.5 py-2 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
-                  tab === id
-                    ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
-                    : 'border border-[#d9b875]/20 text-[#dfd0cc] hover:border-[#d9b875]/50 hover:text-[#fff7ec]'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-
-          {/* ACTIVE WORKSTATION */}
-          {tab === 'workstation' && department === 'manufacturer' && (
-            <ManufacturerPanel
-              user={user}
-              products={inventory}
-              logs={manufacturingLogs}
-              onLogsChange={setManufacturingLogs}
-              onNotify={onNotify}
-            />
-          )}
-
-          {tab === 'workstation' && department === 'delivery' && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap gap-2">
+              {(['all', 'low', 'out'] as const).map((st) => (
                 <button
+                  key={st}
                   type="button"
-                  onClick={() => setDeliveryView('log')}
-                  className={`px-4 py-2 text-xs font-semibold rounded-sm cursor-pointer ${
-                    deliveryView === 'log'
-                      ? 'bg-[#d9b875] text-[#1a0710]'
-                      : 'border border-[#d9b875]/25 text-[#dfd0cc]'
+                  onClick={() => setInvStockFilter(st)}
+                  className={`px-2.5 py-1.5 text-xs rounded-sm cursor-pointer ${
+                    invStockFilter === st
+                      ? 'bg-[#d9b875] text-[#1a0710] font-semibold'
+                      : 'border border-[#d9b875]/20 text-[#c9b7ba]'
                   }`}
                 >
-                  Daily Delivery Log ({deliveryLogs.length})
+                  {st === 'all' ? 'All Stock' : st === 'low' ? 'Low Only' : 'Out of Stock'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setDeliveryView('orders')}
-                  className={`px-4 py-2 text-xs font-semibold rounded-sm cursor-pointer ${
-                    deliveryView === 'orders'
-                      ? 'bg-[#d9b875] text-[#1a0710]'
-                      : 'border border-[#d9b875]/25 text-[#dfd0cc]'
-                  }`}
-                >
-                  Online Orders Queue ({orders.length})
-                </button>
-              </div>
-              {deliveryView === 'log' ? (
-                <DeliveryLogPanel
-                  user={user}
-                  orders={orders}
-                  logs={deliveryLogs}
-                  onLogsChange={setDeliveryLogs}
-                  onNotify={onNotify}
+              ))}
+              <div className="relative w-full sm:w-56">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#b8a3a7]"
+                  aria-hidden="true"
                 />
-              ) : (
-                renderOrdersQueue()
-              )}
-            </div>
-          )}
-
-          {tab === 'workstation' && department === 'manager' && (
-            <ManagerHubPanel
-              orders={orders}
-              manufacturingLogs={manufacturingLogs}
-              deliveryLogs={deliveryLogs}
-              reports={managerReports}
-              onReportsChange={setManagerReports}
-              onNotify={onNotify}
-            />
-          )}
-
-          {/* Orders Queue Tab */}
-          {tab === 'orders' && renderOrdersQueue()}
-
-          {/* Daily Sales Chart & Top-Selling Products Tab */}
-          {tab === 'sales' && <SalesInsightsSection orders={orders} />}
-
-          {/* Inventory Tab */}
-          {tab === 'inventory' && (
-            <div className="space-y-4">
-              {lowStockTotal > 0 && (
-                <div
-                  role="alert"
-                  className="rounded-sm border border-[#e08c8c]/45 bg-[#2e0e18] px-4 py-3 text-xs text-[#f3d1d1] flex flex-wrap items-center gap-2"
-                >
-                  <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    Low stock alert: {stockAlerts.outOfStock.length} out of stock ·{' '}
-                    {stockAlerts.lowStock.length} low (≤ {LOW_STOCK_THRESHOLD} pcs). Notify Admin
-                    to restock.
-                  </span>
-                </div>
-              )}
-              <div className="surface-card rounded-sm overflow-x-auto">
-                <table className="w-full min-w-[600px] text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-[#d9b875]/16 bg-[#220914] text-xs text-[#d9b875]">
-                      <th className="py-3.5 px-5 font-medium">Product</th>
-                      <th className="py-3.5 px-4 font-medium">Category</th>
-                      <th className="py-3.5 px-4 font-medium">Price (per piece)</th>
-                      <th className="py-3.5 px-5 font-medium text-right">Stock</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#d9b875]/10">
-                    {inventory.map((p) => (
-                      <tr key={p.id} className="hover:bg-[#2a0c19]/40">
-                        <td className="py-3 px-5">
-                          <div className="flex items-center gap-3">
-                            <div className="h-11 w-14 overflow-hidden rounded-sm border border-[#d9b875]/16 shrink-0">
-                              <ProductArtwork product={p} className="h-full w-full" compact />
-                            </div>
-                            <span className="font-medium text-[#fff7ec]">{p.name}</span>
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 text-xs text-[#c9b7ba]">
-                          {getCategoryLabel(p.category)}
-                        </td>
-                        <td className="py-3 px-4 tabular-nums text-[#e6cb91]">
-                          {formatProductPriceDisplay(p)}
-                        </td>
-                        <td
-                          className={`py-3 px-5 text-right tabular-nums ${
-                            p.stock <= 0
-                              ? 'font-semibold text-[#f0a8a8]'
-                              : p.stock <= LOW_STOCK_THRESHOLD
-                              ? 'font-semibold text-[#e6cb91]'
-                              : 'text-[#fff7ec]'
-                          }`}
-                        >
-                          {p.stock <= 0
-                            ? 'Out of stock'
-                            : p.stock <= LOW_STOCK_THRESHOLD
-                            ? `Low (${p.stock})`
-                            : p.stock}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <input
+                  type="search"
+                  value={invQuery}
+                  onChange={(e) => setInvQuery(e.target.value)}
+                  placeholder="Search products…"
+                  className="field-input rounded-sm py-1.5 pl-8 pr-3 text-xs"
+                />
               </div>
             </div>
-          )}
+          </div>
 
-          {/* Customer Back-in-Stock Alerts Tab */}
-          {tab === 'alerts' && (
-            <div className="surface-card rounded-sm overflow-x-auto">
-              {stockAlertRows.length === 0 ? (
-                <div className="p-10 text-center text-sm text-[#c4b2b5]">
-                  No customer restock requests right now. Requests submitted on sold-out items
-                  appear here.
-                </div>
-              ) : (
-                <table className="w-full min-w-[540px] text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-[#d9b875]/16 bg-[#220914] text-xs text-[#d9b875]">
-                      <th className="py-3.5 px-5 font-medium">Product</th>
-                      <th className="py-3.5 px-4 font-medium">Customer Contact</th>
-                      <th className="py-3.5 px-4 font-medium">Requested</th>
-                      <th className="py-3.5 px-5 font-medium text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#d9b875]/10">
-                    {stockAlertRows.map((a) => (
-                      <tr key={a.id}>
-                        <td className="py-3 px-5 font-medium text-[#fff7ec]">{a.productName}</td>
-                        <td className="py-3 px-4 tabular-nums text-[#e6cb91]">{a.contact}</td>
-                        <td className="py-3 px-4 text-xs tabular-nums text-[#b8a3a7]">
-                          {new Date(a.createdAt).toLocaleString('en-IN')}
-                        </td>
-                        <td className="py-3 px-5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteStockAlert(a.id)}
-                            className="outline-button inline-flex items-center gap-1 rounded-sm px-2.5 py-1 text-xs cursor-pointer"
-                          >
-                            <Trash2 className="h-3 w-3" aria-hidden="true" />
-                            <span>Done</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          )}
-
-          {/* Customers Tab */}
-          {tab === 'customers' && (
-            <div className="surface-card rounded-sm overflow-x-auto">
-              {customers.length === 0 ? (
-                <div className="p-10 text-center text-sm text-[#c4b2b5]">
-                  No registered customers yet.
-                </div>
-              ) : (
-                <table className="w-full min-w-[640px] text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-[#d9b875]/16 bg-[#220914] text-xs text-[#d9b875]">
-                      <th className="py-3.5 px-5 font-medium">Customer</th>
-                      <th className="py-3.5 px-4 font-medium">Contact</th>
-                      <th className="py-3.5 px-4 font-medium">Verified</th>
-                      <th className="py-3.5 px-4 font-medium text-right">Orders</th>
-                      <th className="py-3.5 px-5 font-medium text-right">Total spent</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#d9b875]/10">
-                    {customers.map((c) => (
-                      <tr key={c.id} className="hover:bg-[#2a0c19]/40">
-                        <td className="py-3 px-5 font-medium text-[#fff7ec]">{c.name}</td>
-                        <td className="py-3 px-4 text-xs text-[#c9b7ba]">
-                          <div>{c.email}</div>
-                          <div className="tabular-nums">{c.phone || '—'}</div>
-                        </td>
-                        <td className="py-3 px-4 text-xs text-[#e6cb91]">
-                          {c.verified ? 'Verified' : 'Unverified'}
-                        </td>
-                        <td className="py-3 px-4 text-right tabular-nums text-[#fff7ec]">
-                          {c.orderCount}
-                        </td>
-                        <td className="py-3 px-5 text-right tabular-nums text-[#e6cb91]">
-                          {formatINR(c.totalSpent)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          )}
-
-          {/* Personal Profile Tab */}
-          {tab === 'profile' && (
-            <ProfileSecuritySection
-              user={user}
-              onUserUpdated={onUserUpdated}
-              onNotify={onNotify}
-            />
-          )}
-        </>
+          <div className="surface-card rounded-sm overflow-x-auto">
+            <table className="w-full min-w-[600px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-[#d9b875]/16 bg-[#220914] text-xs text-[#d9b875]">
+                  <th className="py-3.5 px-5 font-medium">Product</th>
+                  <th className="py-3.5 px-4 font-medium">Category</th>
+                  <th className="py-3.5 px-4 font-medium">Price (per piece)</th>
+                  <th className="py-3.5 px-5 font-medium text-right">Stock</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#d9b875]/10">
+                {filteredInventory.map((p) => (
+                  <tr key={p.id} className="hover:bg-[#2a0c19]/40">
+                    <td className="py-3 px-5">
+                      <div className="flex items-center gap-3">
+                        <div className="h-11 w-14 overflow-hidden rounded-sm border border-[#d9b875]/16 shrink-0">
+                          <ProductArtwork product={p} className="h-full w-full" compact />
+                        </div>
+                        <div>
+                          <div className="font-medium text-[#fff7ec]">{p.name}</div>
+                          <div className="text-[11px] text-[#b8a3a7]">{p.pack}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-xs text-[#c9b7ba]">
+                      {getCategoryLabel(p.category)}
+                    </td>
+                    <td className="py-3 px-4 tabular-nums text-[#e6cb91]">
+                      {formatProductPriceDisplay(p)}
+                    </td>
+                    <td
+                      className={`py-3 px-5 text-right tabular-nums ${
+                        p.stock <= 0
+                          ? 'font-semibold text-[#f0a8a8]'
+                          : p.stock <= LOW_STOCK_THRESHOLD
+                          ? 'font-semibold text-[#e6cb91]'
+                          : 'text-[#fff7ec]'
+                      }`}
+                    >
+                      {p.stock <= 0
+                        ? 'Out of stock'
+                        : p.stock <= LOW_STOCK_THRESHOLD
+                        ? `Low (${p.stock})`
+                        : p.stock}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
-    </div>
+
+      {tab === 'alerts' && (
+        <div className="surface-card rounded-sm overflow-x-auto">
+          {stockAlertRows.length === 0 ? (
+            <div className="p-10 text-center text-sm text-[#c4b2b5]">
+              No customer restock requests right now. Requests submitted on sold-out items appear
+              here.
+            </div>
+          ) : (
+            <table className="w-full min-w-[540px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-[#d9b875]/16 bg-[#220914] text-xs text-[#d9b875]">
+                  <th className="py-3.5 px-5 font-medium">Product</th>
+                  <th className="py-3.5 px-4 font-medium">Customer Contact</th>
+                  <th className="py-3.5 px-4 font-medium">Requested</th>
+                  <th className="py-3.5 px-5 font-medium text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#d9b875]/10">
+                {stockAlertRows.map((a) => (
+                  <tr key={a.id}>
+                    <td className="py-3 px-5 font-medium text-[#fff7ec]">{a.productName}</td>
+                    <td className="py-3 px-4 tabular-nums text-[#e6cb91]">{a.contact}</td>
+                    <td className="py-3 px-4 text-xs tabular-nums text-[#b8a3a7]">
+                      {new Date(a.createdAt).toLocaleString('en-IN')}
+                    </td>
+                    <td className="py-3 px-5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteStockAlert(a.id)}
+                        className="outline-button inline-flex items-center gap-1 rounded-sm px-2.5 py-1 text-xs cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" aria-hidden="true" />
+                        <span>Done</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+      {tab === 'customers' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex gap-1.5">
+              {(['all', 'customer', 'dukandar'] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setCustRoleFilter(r)}
+                  className={`px-3 py-1.5 text-xs rounded-sm cursor-pointer capitalize ${
+                    custRoleFilter === r
+                      ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                      : 'border border-[#d9b875]/20 text-[#d8c7c4]'
+                  }`}
+                >
+                  {r === 'all' ? `All (${customers.length})` : r}
+                </button>
+              ))}
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#b8a3a7]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={custQuery}
+                onChange={(e) => setCustQuery(e.target.value)}
+                placeholder="Search name, phone, shop…"
+                className="field-input rounded-sm py-1.5 pl-8 pr-3 text-xs"
+              />
+            </div>
+          </div>
+          <div className="surface-card rounded-sm overflow-x-auto">
+            {filteredCustomers.length === 0 ? (
+              <div className="p-10 text-center text-sm text-[#c4b2b5]">
+                No matching customers found.
+              </div>
+            ) : (
+              <table className="w-full min-w-[640px] text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[#d9b875]/16 bg-[#220914] text-xs text-[#d9b875]">
+                    <th className="py-3.5 px-5 font-medium">Customer / Shop</th>
+                    <th className="py-3.5 px-4 font-medium">Contact</th>
+                    <th className="py-3.5 px-4 font-medium">Role</th>
+                    <th className="py-3.5 px-4 font-medium text-right">Orders</th>
+                    <th className="py-3.5 px-5 font-medium text-right">Total spent</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#d9b875]/10">
+                  {filteredCustomers.map((c) => (
+                    <tr key={c.id} className="hover:bg-[#2a0c19]/40">
+                      <td className="py-3 px-5">
+                        <div className="font-medium text-[#fff7ec]">{c.name}</div>
+                        {c.shopName && (
+                          <div className="text-xs text-[#e6cb91]">Dukan: {c.shopName}</div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-[#c9b7ba]">
+                        <div>{c.email}</div>
+                        <div className="tabular-nums">{c.phone || '—'}</div>
+                      </td>
+                      <td className="py-3 px-4 text-xs capitalize text-[#e6cb91]">
+                        {c.role} · {c.verified ? 'Verified' : 'Unverified'}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-[#fff7ec]">
+                        {c.orderCount}
+                      </td>
+                      <td className="py-3 px-5 text-right tabular-nums text-[#e6cb91]">
+                        {formatINR(c.totalSpent)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'profile' && (
+        <ProfileSecuritySection
+          user={user}
+          onUserUpdated={onUserUpdated}
+          onNotify={onNotify}
+        />
+      )}
+    </DashboardShell>
   );
 }

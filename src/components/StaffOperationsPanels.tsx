@@ -2,9 +2,12 @@ import { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
+  Download,
   Factory,
   IndianRupee,
   PackageCheck,
+  Printer,
+  Search,
   Send,
   Trash2,
   TrendingUp,
@@ -28,7 +31,12 @@ import {
   submitManagerReport,
 } from '../utils/api';
 import {
+  buildDeliveryCsv,
+  buildManagerReportsCsv,
+  buildManufacturingCsv,
   computeOperationsSummary,
+  computePaymentModeTotals,
+  downloadCsvFile,
   formatDurationMinutes,
   getTodayIsoDate,
 } from '../utils/operationsLogic';
@@ -61,7 +69,10 @@ export function ManufacturerPanel({
   const [unitCost, setUnitCost] = useState('0');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
-  const [filterDate, setFilterDate] = useState<'today' | 'all'>('today');
+
+  const [filterDate, setFilterDate] = useState<'today' | 'all' | 'custom'>('today');
+  const [customFilterDate, setCustomFilterDate] = useState(today);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const resolvedProductName = useMemo(() => {
     if (selectedProductId === '__custom__' || !selectedProductId) return customName.trim();
@@ -73,19 +84,43 @@ export function ManufacturerPanel({
     Math.max(0, Number(quantity) || 0) * Math.max(0, Number(unitCost) || 0);
 
   const visibleLogs = useMemo(() => {
-    if (filterDate === 'all') return logs;
-    return logs.filter((l) => l.date === today);
-  }, [logs, filterDate, today]);
+    const needle = searchQuery.trim().toLowerCase();
+    return logs.filter((l) => {
+      if (filterDate === 'today' && l.date !== today) return false;
+      if (filterDate === 'custom' && l.date !== customFilterDate) return false;
+      if (!needle) return true;
+      return [l.productName, l.notes, l.loggedByName, l.unit, l.date]
+        .join(' ')
+        .toLowerCase()
+        .includes(needle);
+    });
+  }, [logs, filterDate, customFilterDate, today, searchQuery]);
 
   const todayStats = useMemo(() => {
     const todays = logs.filter((l) => l.date === today);
+    const totalCostAll = logs.reduce((s, l) => s + l.totalCost, 0);
     return {
       unitsToday: todays.reduce((s, l) => s + l.quantity, 0),
       entriesToday: todays.length,
       costToday: todays.reduce((s, l) => s + l.totalCost, 0),
       unitsAll: logs.reduce((s, l) => s + l.quantity, 0),
+      totalCostAll,
     };
   }, [logs, today]);
+
+  const productSummary = useMemo(() => {
+    const map = new Map<string, { name: string; unit: string; qty: number; cost: number }>();
+    for (const l of visibleLogs) {
+      const key = `${l.productName.toLowerCase()}__${l.unit}`;
+      const cur = map.get(key) || { name: l.productName, unit: l.unit, qty: 0, cost: 0 };
+      cur.qty += l.quantity;
+      cur.cost += l.totalCost;
+      map.set(key, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => b.qty - a.qty);
+  }, [visibleLogs]);
+
+  const maxProductQty = Math.max(1, ...productSummary.map((p) => p.qty));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -130,6 +165,11 @@ export function ManufacturerPanel({
     }
   };
 
+  const handleExport = () => {
+    downloadCsvFile(`bandanas-manufacturing-${today}.csv`, buildManufacturingCsv(visibleLogs));
+    onNotify(`Exported ${visibleLogs.length} manufacturing record(s) to CSV.`);
+  };
+
   return (
     <div className="space-y-6">
       {/* KPI strip */}
@@ -139,12 +179,15 @@ export function ManufacturerPanel({
           <div className="mt-1 font-display text-3xl tabular-nums text-[#e6cb91]">
             {todayStats.unitsToday}
           </div>
-          <div className="text-[11px] text-[#c4b2b5] mt-0.5">{today}</div>
+          <div className="text-[11px] text-[#c4b2b5] mt-0.5 tabular-nums">{today}</div>
         </div>
         <div className="surface-card rounded-sm p-4">
           <div className="text-xs text-[#b8a3a7]">Today&apos;s Batches</div>
           <div className="mt-1 font-display text-3xl tabular-nums text-[#fff7ec]">
             {todayStats.entriesToday}
+          </div>
+          <div className="text-[11px] text-[#c4b2b5] mt-0.5 tabular-nums">
+            {logs.length} total logged
           </div>
         </div>
         <div className="surface-card rounded-sm p-4">
@@ -152,11 +195,17 @@ export function ManufacturerPanel({
           <div className="mt-1 font-display text-3xl tabular-nums text-[#fff7ec]">
             {formatINR(todayStats.costToday)}
           </div>
+          <div className="text-[11px] text-[#c4b2b5] mt-0.5 tabular-nums">
+            All time: {formatINR(todayStats.totalCostAll)}
+          </div>
         </div>
         <div className="surface-card rounded-sm p-4">
           <div className="text-xs text-[#b8a3a7]">Total Units (All Logs)</div>
           <div className="mt-1 font-display text-3xl tabular-nums text-[#7ed9a6]">
             {todayStats.unitsAll}
+          </div>
+          <div className="text-[11px] text-[#c4b2b5] mt-0.5">
+            {productSummary.length} product line{productSummary.length === 1 ? '' : 's'} shown
           </div>
         </div>
       </div>
@@ -262,6 +311,25 @@ export function ManufacturerPanel({
             </div>
           </div>
 
+          {/* Quick Quantity Presets */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-[#b8a3a7] mr-1">Quick qty:</span>
+            {['50', '100', '250', '500', '1000'].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setQuantity(preset)}
+                className={`px-2.5 py-1 text-[11px] rounded-sm cursor-pointer tabular-nums ${
+                  quantity === preset
+                    ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                    : 'border border-[#d9b875]/25 text-[#d8c7c4] hover:border-[#d9b875]'
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
           <div>
             <label htmlFor="mfg-cost" className="block text-xs text-[#decbc8] mb-1">
               Cost per {unit.replace(/s$/, '')} (₹, optional)
@@ -305,92 +373,155 @@ export function ManufacturerPanel({
           </button>
         </form>
 
-        {/* Logs Table */}
-        <div className="surface-card rounded-sm overflow-hidden lg:col-span-7 flex flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#d9b875]/16 bg-[#220914] px-5 py-3.5">
-            <h3 className="text-sm font-medium text-[#fff7ec]">
-              Production Log ({visibleLogs.length})
-            </h3>
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                onClick={() => setFilterDate('today')}
-                className={`px-2.5 py-1 text-xs rounded-sm cursor-pointer ${
-                  filterDate === 'today'
-                    ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
-                    : 'border border-[#d9b875]/20 text-[#c9b7ba]'
-                }`}
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterDate('all')}
-                className={`px-2.5 py-1 text-xs rounded-sm cursor-pointer ${
-                  filterDate === 'all'
-                    ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
-                    : 'border border-[#d9b875]/20 text-[#c9b7ba]'
-                }`}
-              >
-                All Dates
-              </button>
+        {/* Logs Table + Output Bars */}
+        <div className="space-y-6 lg:col-span-7">
+          <div className="surface-card rounded-sm overflow-hidden flex flex-col">
+            <div className="flex flex-col gap-3 border-b border-[#d9b875]/16 bg-[#220914] px-5 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-medium text-[#fff7ec]">
+                  Production Log ({visibleLogs.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleExport}
+                  className="outline-button inline-flex items-center gap-1.5 rounded-sm px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                >
+                  <Download className="h-3 w-3" aria-hidden="true" />
+                  <span>Export CSV</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setFilterDate('today')}
+                    className={`px-2.5 py-1 text-xs rounded-sm cursor-pointer ${
+                      filterDate === 'today'
+                        ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                        : 'border border-[#d9b875]/20 text-[#c9b7ba]'
+                    }`}
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilterDate('all')}
+                    className={`px-2.5 py-1 text-xs rounded-sm cursor-pointer ${
+                      filterDate === 'all'
+                        ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                        : 'border border-[#d9b875]/20 text-[#c9b7ba]'
+                    }`}
+                  >
+                    All Dates
+                  </button>
+                  <input
+                    type="date"
+                    aria-label="Filter manufacturing log date"
+                    value={customFilterDate}
+                    onChange={(e) => {
+                      setCustomFilterDate(e.target.value);
+                      setFilterDate('custom');
+                    }}
+                    className="field-input w-auto rounded-sm px-2 py-1 text-[11px] tabular-nums"
+                  />
+                </div>
+                <div className="relative flex-1 min-w-[160px]">
+                  <Search
+                    className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#b8a3a7]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search item, staff, notes…"
+                    className="field-input rounded-sm py-1 pl-8 pr-2.5 text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              {visibleLogs.length === 0 ? (
+                <div className="p-10 text-center text-sm text-[#c4b2b5]">
+                  No production entries match this filter yet.
+                </div>
+              ) : (
+                <table className="w-full min-w-[540px] text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#d9b875]/12 text-[#d9b875]">
+                      <th className="py-3 px-4 font-medium">Date</th>
+                      <th className="py-3 px-4 font-medium">Item</th>
+                      <th className="py-3 px-4 font-medium text-right">Qty</th>
+                      <th className="py-3 px-4 font-medium text-right">Cost</th>
+                      <th className="py-3 px-4 font-medium">By</th>
+                      <th className="py-3 px-4 font-medium text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#d9b875]/10">
+                    {visibleLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-[#2a0c19]/40">
+                        <td className="py-3 px-4 tabular-nums text-[#c9b7ba] whitespace-nowrap">
+                          {log.date}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-[#fff7ec]">{log.productName}</div>
+                          {log.notes && (
+                            <div className="text-[11px] text-[#b8a3a7] mt-0.5">{log.notes}</div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums text-[#e6cb91] whitespace-nowrap font-semibold">
+                          {log.quantity} {log.unit}
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums text-[#fff7ec] whitespace-nowrap">
+                          {formatINR(log.totalCost)}
+                        </td>
+                        <td className="py-3 px-4 text-[#b8a3a7]">{log.loggedByName}</td>
+                        <td className="py-3 px-4 text-right">
+                          {(user.role === 'admin' || log.loggedByUid === user.id) && (
+                            <button
+                              type="button"
+                              aria-label={`Delete ${log.productName}`}
+                              onClick={() => handleDelete(log)}
+                              className="p-1 text-[#c9b7ba] hover:text-[#f0a8a8] cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            {visibleLogs.length === 0 ? (
-              <div className="p-10 text-center text-sm text-[#c4b2b5]">
-                No production entries logged for this view yet.
+          {productSummary.length > 0 && (
+            <div className="surface-card rounded-sm p-5 space-y-3">
+              <h3 className="text-sm font-medium text-[#fff7ec]">
+                Output Breakdown (Filtered View)
+              </h3>
+              <div className="space-y-2.5">
+                {productSummary.map((row) => (
+                  <div key={`${row.name}-${row.unit}`} className="space-y-1">
+                    <div className="flex justify-between gap-2 text-xs">
+                      <span className="font-medium text-[#fff7ec] truncate">{row.name}</span>
+                      <span className="tabular-nums text-[#e6cb91] shrink-0">
+                        {row.qty} {row.unit} · {formatINR(row.cost)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-[#381423] overflow-hidden">
+                      <div
+                        className="h-full bg-[#d9b875]"
+                        style={{ width: `${Math.round((row.qty / maxProductQty) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
               </div>
-            ) : (
-              <table className="w-full min-w-[540px] text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[#d9b875]/12 text-[#d9b875]">
-                    <th className="py-3 px-4 font-medium">Date</th>
-                    <th className="py-3 px-4 font-medium">Item</th>
-                    <th className="py-3 px-4 font-medium text-right">Qty</th>
-                    <th className="py-3 px-4 font-medium text-right">Cost</th>
-                    <th className="py-3 px-4 font-medium">By</th>
-                    <th className="py-3 px-4 font-medium text-right">Remove</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#d9b875]/10">
-                  {visibleLogs.map((log) => (
-                    <tr key={log.id}>
-                      <td className="py-3 px-4 tabular-nums text-[#c9b7ba] whitespace-nowrap">
-                        {log.date}
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-[#fff7ec]">{log.productName}</div>
-                        {log.notes && (
-                          <div className="text-[11px] text-[#b8a3a7] mt-0.5">{log.notes}</div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right tabular-nums text-[#e6cb91] whitespace-nowrap font-semibold">
-                        {log.quantity} {log.unit}
-                      </td>
-                      <td className="py-3 px-4 text-right tabular-nums text-[#fff7ec] whitespace-nowrap">
-                        {formatINR(log.totalCost)}
-                      </td>
-                      <td className="py-3 px-4 text-[#b8a3a7]">{log.loggedByName}</td>
-                      <td className="py-3 px-4 text-right">
-                        {(user.role === 'admin' || log.loggedByUid === user.id) && (
-                          <button
-                            type="button"
-                            aria-label={`Delete ${log.productName}`}
-                            onClick={() => handleDelete(log)}
-                            className="p-1 text-[#c9b7ba] hover:text-[#f0a8a8] cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -426,27 +557,56 @@ export function DeliveryLogPanel({
   const [paymentMode, setPaymentMode] = useState<DeliveryPaymentMode>('cash');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
-  const [filterDate, setFilterDate] = useState<'today' | 'all'>('today');
 
-  const pendingStoreOrders = useMemo(
-    () => orders.filter((o) => o.status !== 'Delivered' && o.status !== 'Cancelled').length,
+  const [filterDate, setFilterDate] = useState<'today' | 'all' | 'custom'>('today');
+  const [customFilterDate, setCustomFilterDate] = useState(today);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const activeOrders = useMemo(
+    () => orders.filter((o) => o.status !== 'Delivered' && o.status !== 'Cancelled'),
     [orders]
   );
 
   const todayStats = useMemo(() => {
     const todays = logs.filter((l) => l.date === today);
+    const modes = computePaymentModeTotals(todays);
     return {
       deliveredQty: todays.reduce((s, l) => s + l.deliveredQty, 0),
       pendingQty: todays.reduce((s, l) => s + l.pendingQty, 0),
       minutes: todays.reduce((s, l) => s + l.timeTakenMinutes, 0),
-      cash: todays.reduce((s, l) => s + l.moneyCollected, 0),
+      cash: modes.total,
+      modes,
     };
   }, [logs, today]);
 
   const visibleLogs = useMemo(() => {
-    if (filterDate === 'all') return logs;
-    return logs.filter((l) => l.date === today);
-  }, [logs, filterDate, today]);
+    const needle = searchQuery.trim().toLowerCase();
+    return logs.filter((l) => {
+      if (filterDate === 'today' && l.date !== today) return false;
+      if (filterDate === 'custom' && l.date !== customFilterDate) return false;
+      if (!needle) return true;
+      return [l.itemsSummary, l.recipientName || '', l.orderId || '', l.loggedByName, l.notes]
+        .join(' ')
+        .toLowerCase()
+        .includes(needle);
+    });
+  }, [logs, filterDate, customFilterDate, today, searchQuery]);
+
+  const visibleModes = useMemo(() => computePaymentModeTotals(visibleLogs), [visibleLogs]);
+
+  const handleAutofillOrder = (selectedId: string) => {
+    if (!selectedId) return;
+    const match = orders.find((o) => o.id === selectedId);
+    if (!match) return;
+    setOrderId(match.id);
+    setRecipientName(`${match.delivery.recipient} (${match.delivery.city})`);
+    setItemsSummary(match.items.map((i) => `${i.name} x${i.quantity}`).join(', '));
+    setDeliveredQty(String(match.items.reduce((s, i) => s + i.quantity, 0)));
+    setPendingQty('0');
+    setMoneyCollected(String(match.total));
+    setPaymentMode('cash');
+    onNotify(`Filled delivery details from order ${match.id}.`);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -491,6 +651,11 @@ export function DeliveryLogPanel({
     }
   };
 
+  const handleExport = () => {
+    downloadCsvFile(`bandanas-delivery-${today}.csv`, buildDeliveryCsv(visibleLogs));
+    onNotify(`Exported ${visibleLogs.length} delivery record(s) to CSV.`);
+  };
+
   return (
     <div className="space-y-6">
       {/* KPI strip */}
@@ -500,6 +665,7 @@ export function DeliveryLogPanel({
           <div className="mt-1 font-display text-3xl tabular-nums text-[#7ed9a6]">
             {todayStats.deliveredQty}
           </div>
+          <div className="text-[11px] text-[#c4b2b5] mt-0.5 tabular-nums">{today}</div>
         </div>
         <div className="surface-card rounded-sm p-4">
           <div className="text-xs text-[#b8a3a7]">Left to Deliver</div>
@@ -507,7 +673,7 @@ export function DeliveryLogPanel({
             {todayStats.pendingQty}
           </div>
           <div className="text-[11px] text-[#c4b2b5] mt-0.5">
-            {pendingStoreOrders} pending online order{pendingStoreOrders === 1 ? '' : 's'}
+            {activeOrders.length} pending online order{activeOrders.length === 1 ? '' : 's'}
           </div>
         </div>
         <div className="surface-card rounded-sm p-4">
@@ -515,11 +681,17 @@ export function DeliveryLogPanel({
           <div className="mt-1 font-display text-3xl tabular-nums text-[#fff7ec]">
             {formatDurationMinutes(todayStats.minutes)}
           </div>
+          <div className="text-[11px] text-[#c4b2b5] mt-0.5 tabular-nums">
+            {logs.filter((l) => l.date === today).length} run(s) logged
+          </div>
         </div>
         <div className="surface-card rounded-sm p-4">
           <div className="text-xs text-[#b8a3a7]">Money Collected Today</div>
           <div className="mt-1 font-display text-3xl tabular-nums text-[#e6cb91]">
             {formatINR(todayStats.cash)}
+          </div>
+          <div className="text-[11px] text-[#c4b2b5] mt-0.5 tabular-nums">
+            Cash {formatINR(todayStats.modes.cash)} · UPI {formatINR(todayStats.modes.upi)}
           </div>
         </div>
       </div>
@@ -538,6 +710,27 @@ export function DeliveryLogPanel({
           <p className="text-xs text-[#b8a3a7]">
             Record what was delivered, how much is left to deliver, time taken, and cash/UPI collected.
           </p>
+
+          {activeOrders.length > 0 && (
+            <div>
+              <label htmlFor="del-autofill" className="block text-xs text-[#e6cb91] font-medium mb-1">
+                Auto-fill from Pending Online Order
+              </label>
+              <select
+                id="del-autofill"
+                value=""
+                onChange={(e) => handleAutofillOrder(e.target.value)}
+                className="field-input rounded-sm px-3 py-2 text-xs"
+              >
+                <option value="">Choose an order to auto-fill…</option>
+                {activeOrders.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.id} · {o.delivery.recipient} · {formatINR(o.total)} ({o.status})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -659,6 +852,25 @@ export function DeliveryLogPanel({
             </div>
           </div>
 
+          {/* Quick Time Presets */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-[#b8a3a7] mr-1">Quick time:</span>
+            {['15', '30', '45', '60', '90', '120'].map((mins) => (
+              <button
+                key={mins}
+                type="button"
+                onClick={() => setTimeTakenMinutes(mins)}
+                className={`px-2 py-1 text-[11px] rounded-sm cursor-pointer tabular-nums ${
+                  timeTakenMinutes === mins
+                    ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                    : 'border border-[#d9b875]/25 text-[#d8c7c4] hover:border-[#d9b875]'
+                }`}
+              >
+                {formatDurationMinutes(Number(mins))}
+              </button>
+            ))}
+          </div>
+
           <div>
             <label htmlFor="del-mode" className="block text-xs text-[#decbc8] mb-1">
               Payment Mode
@@ -698,101 +910,167 @@ export function DeliveryLogPanel({
           </button>
         </form>
 
-        {/* Logs Table */}
-        <div className="surface-card rounded-sm overflow-hidden lg:col-span-7 flex flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#d9b875]/16 bg-[#220914] px-5 py-3.5">
-            <h3 className="text-sm font-medium text-[#fff7ec]">
-              Delivery Log ({visibleLogs.length})
-            </h3>
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                onClick={() => setFilterDate('today')}
-                className={`px-2.5 py-1 text-xs rounded-sm cursor-pointer ${
-                  filterDate === 'today'
-                    ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
-                    : 'border border-[#d9b875]/20 text-[#c9b7ba]'
-                }`}
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterDate('all')}
-                className={`px-2.5 py-1 text-xs rounded-sm cursor-pointer ${
-                  filterDate === 'all'
-                    ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
-                    : 'border border-[#d9b875]/20 text-[#c9b7ba]'
-                }`}
-              >
-                All Dates
-              </button>
+        {/* Logs Table + Payment Mode Breakdown */}
+        <div className="space-y-6 lg:col-span-7">
+          <div className="surface-card rounded-sm overflow-hidden flex flex-col">
+            <div className="flex flex-col gap-3 border-b border-[#d9b875]/16 bg-[#220914] px-5 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-medium text-[#fff7ec]">
+                  Delivery Log ({visibleLogs.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleExport}
+                  className="outline-button inline-flex items-center gap-1.5 rounded-sm px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                >
+                  <Download className="h-3 w-3" aria-hidden="true" />
+                  <span>Export CSV</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setFilterDate('today')}
+                    className={`px-2.5 py-1 text-xs rounded-sm cursor-pointer ${
+                      filterDate === 'today'
+                        ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                        : 'border border-[#d9b875]/20 text-[#c9b7ba]'
+                    }`}
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilterDate('all')}
+                    className={`px-2.5 py-1 text-xs rounded-sm cursor-pointer ${
+                      filterDate === 'all'
+                        ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                        : 'border border-[#d9b875]/20 text-[#c9b7ba]'
+                    }`}
+                  >
+                    All Dates
+                  </button>
+                  <input
+                    type="date"
+                    aria-label="Filter delivery log date"
+                    value={customFilterDate}
+                    onChange={(e) => {
+                      setCustomFilterDate(e.target.value);
+                      setFilterDate('custom');
+                    }}
+                    className="field-input w-auto rounded-sm px-2 py-1 text-[11px] tabular-nums"
+                  />
+                </div>
+                <div className="relative flex-1 min-w-[160px]">
+                  <Search
+                    className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#b8a3a7]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search shop, order ID, items…"
+                    className="field-input rounded-sm py-1 pl-8 pr-2.5 text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              {visibleLogs.length === 0 ? (
+                <div className="p-10 text-center text-sm text-[#c4b2b5]">
+                  No delivery updates match this filter yet.
+                </div>
+              ) : (
+                <table className="w-full min-w-[600px] text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#d9b875]/12 text-[#d9b875]">
+                      <th className="py-3 px-4 font-medium">Date</th>
+                      <th className="py-3 px-4 font-medium">Delivered Items</th>
+                      <th className="py-3 px-4 font-medium text-right">Done / Left</th>
+                      <th className="py-3 px-4 font-medium text-right">Time</th>
+                      <th className="py-3 px-4 font-medium text-right">Money</th>
+                      <th className="py-3 px-4 font-medium text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#d9b875]/10">
+                    {visibleLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-[#2a0c19]/40">
+                        <td className="py-3 px-4 tabular-nums text-[#c9b7ba] whitespace-nowrap">
+                          {log.date}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-[#fff7ec]">{log.itemsSummary}</div>
+                          <div className="text-[11px] text-[#b8a3a7]">
+                            {log.recipientName ? `${log.recipientName} · ` : ''}
+                            {log.orderId ? `${log.orderId} · ` : ''}
+                            {log.loggedByName}
+                            {log.notes ? ` · ${log.notes}` : ''}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap">
+                          <span className="text-[#7ed9a6] font-semibold">{log.deliveredQty}</span>
+                          <span className="text-[#8e7a7f]"> / </span>
+                          <span className="text-[#e6cb91]">{log.pendingQty}</span>
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums text-[#d8c7c4] whitespace-nowrap">
+                          {formatDurationMinutes(log.timeTakenMinutes)}
+                        </td>
+                        <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap">
+                          <div className="font-semibold text-[#e6cb91]">
+                            {formatINR(log.moneyCollected)}
+                          </div>
+                          <div className="text-[10px] text-[#b8a3a7] capitalize">
+                            {log.paymentMode}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          {(user.role === 'admin' || log.loggedByUid === user.id) && (
+                            <button
+                              type="button"
+                              aria-label={`Delete delivery log ${log.id}`}
+                              onClick={() => handleDelete(log)}
+                              className="p-1 text-[#c9b7ba] hover:text-[#f0a8a8] cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            {visibleLogs.length === 0 ? (
-              <div className="p-10 text-center text-sm text-[#c4b2b5]">
-                No delivery updates logged for this view yet.
+          <div className="surface-card rounded-sm p-5 grid gap-4 grid-cols-2 sm:grid-cols-4 text-xs">
+            <div>
+              <div className="text-[#b8a3a7]">Cash Collected</div>
+              <div className="mt-1 text-lg font-semibold tabular-nums text-[#e6cb91]">
+                {formatINR(visibleModes.cash)}
               </div>
-            ) : (
-              <table className="w-full min-w-[600px] text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[#d9b875]/12 text-[#d9b875]">
-                    <th className="py-3 px-4 font-medium">Date</th>
-                    <th className="py-3 px-4 font-medium">Delivered Items</th>
-                    <th className="py-3 px-4 font-medium text-right">Done / Left</th>
-                    <th className="py-3 px-4 font-medium text-right">Time</th>
-                    <th className="py-3 px-4 font-medium text-right">Money</th>
-                    <th className="py-3 px-4 font-medium text-right">Del</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#d9b875]/10">
-                  {visibleLogs.map((log) => (
-                    <tr key={log.id}>
-                      <td className="py-3 px-4 tabular-nums text-[#c9b7ba] whitespace-nowrap">
-                        {log.date}
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-[#fff7ec]">{log.itemsSummary}</div>
-                        <div className="text-[11px] text-[#b8a3a7]">
-                          {log.recipientName ? `${log.recipientName} · ` : ''}
-                          {log.orderId ? `${log.orderId} · ` : ''}
-                          {log.loggedByName}
-                          {log.notes ? ` · ${log.notes}` : ''}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap">
-                        <span className="text-[#7ed9a6] font-semibold">{log.deliveredQty}</span>
-                        <span className="text-[#8e7a7f]"> / </span>
-                        <span className="text-[#e6cb91]">{log.pendingQty}</span>
-                      </td>
-                      <td className="py-3 px-4 text-right tabular-nums text-[#d8c7c4] whitespace-nowrap">
-                        {formatDurationMinutes(log.timeTakenMinutes)}
-                      </td>
-                      <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap">
-                        <div className="font-semibold text-[#e6cb91]">
-                          {formatINR(log.moneyCollected)}
-                        </div>
-                        <div className="text-[10px] uppercase text-[#b8a3a7]">{log.paymentMode}</div>
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        {(user.role === 'admin' || log.loggedByUid === user.id) && (
-                          <button
-                            type="button"
-                            aria-label={`Delete delivery log ${log.id}`}
-                            onClick={() => handleDelete(log)}
-                            className="p-1 text-[#c9b7ba] hover:text-[#f0a8a8] cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+            </div>
+            <div>
+              <div className="text-[#b8a3a7]">UPI Collected</div>
+              <div className="mt-1 text-lg font-semibold tabular-nums text-[#7ed9a6]">
+                {formatINR(visibleModes.upi)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[#b8a3a7]">Mixed Mode</div>
+              <div className="mt-1 text-lg font-semibold tabular-nums text-[#fff7ec]">
+                {formatINR(visibleModes.mixed)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[#b8a3a7]">Filtered Total</div>
+              <div className="mt-1 text-lg font-semibold tabular-nums text-[#e6cb91]">
+                {formatINR(visibleModes.total)}
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -826,6 +1104,7 @@ export function ManagerHubPanel({
   const [periodLabel, setPeriodLabel] = useState(`Daily Report (${today})`);
   const [notes, setNotes] = useState('');
   const [sending, setSending] = useState(false);
+  const [reportFilter, setReportFilter] = useState<'all' | 'Submitted' | 'Reviewed'>('all');
 
   const effectiveDateFilter = scope === 'all' ? 'all' : scope === 'today' ? today : customDate;
 
@@ -840,6 +1119,29 @@ export function ManagerHubPanel({
       ),
     [orders, manufacturingLogs, deliveryLogs, extraExpenses, effectiveDateFilter]
   );
+
+  const profitMarginPct =
+    summary.totalRevenue > 0
+      ? Math.round((summary.totalProfit / summary.totalRevenue) * 100)
+      : 0;
+
+  const scopedDeliveries = useMemo(
+    () =>
+      effectiveDateFilter === 'all'
+        ? deliveryLogs.slice(0, 8)
+        : deliveryLogs.filter((l) => l.date === effectiveDateFilter),
+    [deliveryLogs, effectiveDateFilter]
+  );
+
+  const visibleReports = useMemo(() => {
+    if (reportFilter === 'all') return reports;
+    return reports.filter((r) => r.status === reportFilter);
+  }, [reports, reportFilter]);
+
+  const handleAddExtra = (amount: number) => {
+    const next = Math.max(0, (Number(extraExpenses) || 0) + amount);
+    setExtraExpenses(String(next));
+  };
 
   const handleSendReport = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -874,9 +1176,14 @@ export function ManagerHubPanel({
     }
   };
 
+  const handleExportReports = () => {
+    downloadCsvFile(`bandanas-manager-reports-${today}.csv`, buildManagerReportsCsv(reports));
+    onNotify(`Exported ${reports.length} manager report(s) to CSV.`);
+  };
+
   return (
     <div className="space-y-8">
-      {/* Scope Switcher */}
+      {/* Scope Switcher & Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-0.5">
           <h2 className="font-display text-2xl font-medium text-[#fff7ec]">
@@ -927,75 +1234,106 @@ export function ManagerHubPanel({
             }}
             className="field-input w-auto rounded-sm px-2.5 py-1 text-xs tabular-nums"
           />
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium cursor-pointer"
+          >
+            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Print</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportReports}
+            className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Reports CSV</span>
+          </button>
         </div>
       </div>
 
       {/* Combined KPI Grid */}
-      <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
-        <div className="surface-card rounded-sm p-5 border-[#d9b875]/40">
+      <div className="grid gap-4 grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <div className="surface-card rounded-sm p-4 border-[#d9b875]/40">
           <div className="flex items-center gap-1.5 text-xs text-[#d9b875]">
             <IndianRupee className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Total Revenue</span>
           </div>
-          <div className="mt-1.5 font-display text-3xl tabular-nums text-[#fff7ec]">
+          <div className="mt-1.5 font-display text-2xl tabular-nums text-[#fff7ec]">
             {formatINR(summary.totalRevenue)}
-          </div>
-          <div className="mt-1 text-[11px] text-[#b8a3a7]">
-            Cash collected: {formatINR(summary.cashCollected)}
           </div>
         </div>
 
-        <div className="surface-card rounded-sm p-5 border-[#7ed9a6]/35">
+        <div className="surface-card rounded-sm p-4 border-[#7ed9a6]/35">
           <div className="flex items-center gap-1.5 text-xs text-[#7ed9a6]">
             <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Estimated Total Profit</span>
+            <span>Net Profit</span>
           </div>
           <div
-            className={`mt-1.5 font-display text-3xl tabular-nums ${
+            className={`mt-1.5 font-display text-2xl tabular-nums ${
               summary.totalProfit >= 0 ? 'text-[#7ed9a6]' : 'text-[#f0a8a8]'
             }`}
           >
             {formatINR(summary.totalProfit)}
           </div>
-          <div className="mt-1 text-[11px] text-[#b8a3a7]">
-            Cost: {formatINR(summary.manufacturingCost + summary.extraExpenses)}
+          <div className="text-[11px] text-[#b8a3a7] tabular-nums">
+            Margin: {profitMarginPct}%
           </div>
         </div>
 
-        <div className="surface-card rounded-sm p-5">
+        <div className="surface-card rounded-sm p-4">
+          <div className="text-xs text-[#b8a3a7]">Cash Collected</div>
+          <div className="mt-1.5 font-display text-2xl tabular-nums text-[#e6cb91]">
+            {formatINR(summary.cashCollected)}
+          </div>
+          <div className="text-[11px] text-[#b8a3a7] tabular-nums">
+            Online paid: {formatINR(summary.paidOrderRevenue)}
+          </div>
+        </div>
+
+        <div className="surface-card rounded-sm p-4">
+          <div className="text-xs text-[#b8a3a7]">Mfg Cost &amp; Extra</div>
+          <div className="mt-1.5 font-display text-2xl tabular-nums text-[#fff7ec]">
+            {formatINR(summary.manufacturingCost + summary.extraExpenses)}
+          </div>
+          <div className="text-[11px] text-[#b8a3a7] tabular-nums">
+            Mfg {formatINR(summary.manufacturingCost)} + {formatINR(summary.extraExpenses)}
+          </div>
+        </div>
+
+        <div className="surface-card rounded-sm p-4">
           <div className="flex items-center gap-1.5 text-xs text-[#e6cb91]">
             <Factory className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Total Generated</span>
           </div>
-          <div className="mt-1.5 font-display text-3xl tabular-nums text-[#fff7ec]">
+          <div className="mt-1.5 font-display text-2xl tabular-nums text-[#fff7ec]">
             {summary.totalManufacturedUnits}
           </div>
-          <div className="mt-1 text-[11px] text-[#b8a3a7]">
-            {summary.manufacturingEntries} batch{summary.manufacturingEntries === 1 ? '' : 'es'} ·{' '}
-            {formatINR(summary.manufacturingCost)}
+          <div className="text-[11px] text-[#b8a3a7] tabular-nums">
+            {summary.manufacturingEntries} batch{summary.manufacturingEntries === 1 ? '' : 'es'}
           </div>
         </div>
 
-        <div className="surface-card rounded-sm p-5">
+        <div className="surface-card rounded-sm p-4">
           <div className="flex items-center gap-1.5 text-xs text-[#e6cb91]">
             <PackageCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Delivery Status</span>
+            <span>Delivery Done / Left</span>
           </div>
-          <div className="mt-1.5 font-display text-3xl tabular-nums text-[#fff7ec]">
-            {summary.totalDeliveredQty}
-            <span className="text-lg text-[#b8a3a7]"> / {summary.totalLeftToDeliver} left</span>
+          <div className="mt-1.5 font-display text-2xl tabular-nums text-[#fff7ec]">
+            {summary.totalDeliveredQty} / {summary.totalLeftToDeliver}
           </div>
-          <div className="mt-1 flex items-center gap-1 text-[11px] text-[#b8a3a7]">
+          <div className="flex items-center gap-1 text-[11px] text-[#b8a3a7] tabular-nums">
             <Clock className="h-3 w-3" aria-hidden="true" />
             <span>
-              {formatDurationMinutes(summary.totalDeliveryMinutes)} · {summary.deliveredOrders} done,{' '}
-              {summary.pendingOrders} pending
+              {formatDurationMinutes(summary.totalDeliveryMinutes)} · {summary.deliveredOrders}/
+              {summary.totalOrders}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Send to Admin + Manufacturing Breakdown */}
+      {/* Send to Admin + Breakdown Tables */}
       <div className="grid gap-6 lg:grid-cols-12">
         <form
           onSubmit={handleSendReport}
@@ -1041,6 +1379,34 @@ export function ManagerHubPanel({
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-[#b8a3a7] mr-1">Add expense:</span>
+            {[
+              { label: '+₹100 Fuel', val: 100 },
+              { label: '+₹250 Labour', val: 250 },
+              { label: '+₹500 Pack', val: 500 },
+              { label: '+₹1000 Raw', val: 1000 },
+            ].map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => handleAddExtra(p.val)}
+                className="outline-button rounded-sm px-2.5 py-1 text-[11px] cursor-pointer tabular-nums"
+              >
+                {p.label}
+              </button>
+            ))}
+            {Number(extraExpenses) > 0 && (
+              <button
+                type="button"
+                onClick={() => setExtraExpenses('0')}
+                className="text-[11px] text-[#f0a8a8] hover:underline px-2 cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
           <div>
             <label htmlFor="mgr-notes" className="block text-xs text-[#decbc8] mb-1">
               Manager Summary / Notes for Admin
@@ -1065,7 +1431,7 @@ export function ManagerHubPanel({
               <span>−{formatINR(summary.manufacturingCost + summary.extraExpenses)}</span>
             </div>
             <div className="flex justify-between border-t border-[#d9b875]/15 pt-1 font-semibold">
-              <span>Net Profit to Send</span>
+              <span>Net Profit to Send ({profitMarginPct}%)</span>
               <span className={summary.totalProfit >= 0 ? 'text-[#7ed9a6]' : 'text-[#f0a8a8]'}>
                 {formatINR(summary.totalProfit)}
               </span>
@@ -1082,41 +1448,84 @@ export function ManagerHubPanel({
           </button>
         </form>
 
-        {/* Production Generation Breakdown */}
-        <div className="surface-card rounded-sm overflow-hidden lg:col-span-6 h-fit">
-          <div className="border-b border-[#d9b875]/16 bg-[#220914] px-5 py-3.5">
-            <h3 className="text-sm font-medium text-[#fff7ec]">
-              Manufacturing Generation Breakdown
-            </h3>
-          </div>
-          {summary.manufacturingBreakdown.length === 0 ? (
-            <div className="p-8 text-center text-xs text-[#b8a3a7]">
-              No manufacturing entries recorded for this period yet.
+        {/* Breakdown Side Column */}
+        <div className="space-y-6 lg:col-span-6">
+          <div className="surface-card rounded-sm overflow-hidden">
+            <div className="border-b border-[#d9b875]/16 bg-[#220914] px-5 py-3.5">
+              <h3 className="text-sm font-medium text-[#fff7ec]">
+                Manufacturing Generation Breakdown
+              </h3>
             </div>
-          ) : (
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-[#d9b875]/12 text-[#d9b875]">
-                  <th className="py-2.5 px-4 font-medium">Product</th>
-                  <th className="py-2.5 px-4 font-medium text-right">Generated</th>
-                  <th className="py-2.5 px-4 font-medium text-right">Cost</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#d9b875]/10">
-                {summary.manufacturingBreakdown.map((row) => (
-                  <tr key={`${row.productName}-${row.unit}`}>
-                    <td className="py-2.5 px-4 text-[#fff7ec] font-medium">{row.productName}</td>
-                    <td className="py-2.5 px-4 text-right tabular-nums text-[#e6cb91]">
-                      {row.quantity} {row.unit}
-                    </td>
-                    <td className="py-2.5 px-4 text-right tabular-nums text-[#c9b7ba]">
-                      {formatINR(row.totalCost)}
-                    </td>
+            {summary.manufacturingBreakdown.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[#b8a3a7]">
+                No manufacturing entries recorded for this period yet.
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#d9b875]/12 text-[#d9b875]">
+                    <th className="py-2.5 px-4 font-medium">Product</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Generated</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Cost</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+                </thead>
+                <tbody className="divide-y divide-[#d9b875]/10">
+                  {summary.manufacturingBreakdown.map((row) => (
+                    <tr key={`${row.productName}-${row.unit}`}>
+                      <td className="py-2.5 px-4 text-[#fff7ec] font-medium">{row.productName}</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-[#e6cb91]">
+                        {row.quantity} {row.unit}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-[#c9b7ba]">
+                        {formatINR(row.totalCost)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <div className="surface-card rounded-sm overflow-hidden">
+            <div className="border-b border-[#d9b875]/16 bg-[#220914] px-5 py-3.5">
+              <h3 className="text-sm font-medium text-[#fff7ec]">
+                Delivery Runs Summary ({scopedDeliveries.length})
+              </h3>
+            </div>
+            {scopedDeliveries.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[#b8a3a7]">
+                No delivery runs recorded for this period yet.
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#d9b875]/12 text-[#d9b875]">
+                    <th className="py-2.5 px-4 font-medium">Route / Items</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Done / Left</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Collected</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#d9b875]/10">
+                  {scopedDeliveries.map((d) => (
+                    <tr key={d.id}>
+                      <td className="py-2.5 px-4">
+                        <div className="font-medium text-[#fff7ec]">{d.itemsSummary}</div>
+                        <div className="text-[11px] text-[#b8a3a7]">
+                          {d.recipientName || d.loggedByName} · {formatDurationMinutes(d.timeTakenMinutes)}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-[#e6cb91] whitespace-nowrap">
+                        {d.deliveredQty} / {d.pendingQty}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-[#7ed9a6] whitespace-nowrap">
+                        {formatINR(d.moneyCollected)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1125,14 +1534,30 @@ export function ManagerHubPanel({
 
       {/* Submitted Reports History */}
       <div className="surface-card rounded-sm overflow-x-auto">
-        <div className="border-b border-[#d9b875]/16 bg-[#220914] px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#d9b875]/16 bg-[#220914] px-5 py-3.5">
           <h3 className="text-sm font-medium text-[#fff7ec]">
-            Reports Sent to Admin ({reports.length})
+            Reports Sent to Admin ({visibleReports.length})
           </h3>
+          <div className="flex items-center gap-1">
+            {(['all', 'Submitted', 'Reviewed'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setReportFilter(st)}
+                className={`px-2.5 py-1 text-[11px] rounded-sm cursor-pointer ${
+                  reportFilter === st
+                    ? 'bg-[#e6cb91] text-[#1a0710] font-semibold'
+                    : 'border border-[#d9b875]/20 text-[#c9b7ba]'
+                }`}
+              >
+                {st === 'all' ? 'All' : st}
+              </button>
+            ))}
+          </div>
         </div>
-        {reports.length === 0 ? (
+        {visibleReports.length === 0 ? (
           <div className="p-8 text-center text-xs text-[#b8a3a7]">
-            No reports sent to Admin yet.
+            No reports match this filter yet.
           </div>
         ) : (
           <table className="w-full min-w-[680px] text-left text-xs">
@@ -1147,7 +1572,7 @@ export function ManagerHubPanel({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#d9b875]/10">
-              {reports.map((r) => (
+              {visibleReports.map((r) => (
                 <tr key={r.id}>
                   <td className="py-3 px-4">
                     <div className="font-semibold text-[#fff7ec]">{r.periodLabel}</div>
@@ -1177,7 +1602,7 @@ export function ManagerHubPanel({
                         r.status === 'Reviewed' ? 'text-[#7ed9a6]' : 'text-[#e6cb91]'
                       }`}
                     >
-                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>{r.status}</span>
                     </span>
                   </td>
