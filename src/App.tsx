@@ -39,6 +39,7 @@ import { AuthView } from './components/AuthView';
 import { UserDashboardView } from './components/UserDashboardView';
 import { StaffDashboardView } from './components/StaffDashboardView';
 import { AdminDashboardView } from './components/AdminDashboardView';
+import { OfflineIndicator } from './components/InstallAppControls';
 
 const CART_STORAGE_KEY = 'bandana_cart_v1';
 const THEME_STORAGE_KEY = 'bandana_theme_v2';
@@ -159,6 +160,13 @@ export default function App() {
       // Ignore storage quota errors in restricted contexts.
     }
   }, [lang]);
+
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'dark' ? '#200410' : '#ffffff');
+    }
+  }, [theme]);
 
   useEffect(() => {
     let active = true;
@@ -693,6 +701,8 @@ export default function App() {
       />
 
       <InvoiceModal order={invoiceOrder} onClose={() => setInvoiceOrder(null)} />
+
+      <OfflineIndicator />
 
       <div className="print:hidden">{toastNode}</div>
     </div>

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Menu, Moon, ShoppingBag, Sun, X } from 'lucide-react';
 import type { AppView, LanguageCode, ThemeMode, UserProfile } from '../types';
 import { TRANSLATIONS } from '../utils/i18n';
+import { PWAInstallButton } from './InstallAppControls';
 
 interface HeaderProps {
   activeView: AppView;
@@ -115,6 +116,8 @@ export function Header({
               </button>
             ))}
           </div>
+
+          <PWAInstallButton variant="header" />
 
           <button
             type="button"

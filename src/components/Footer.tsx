@@ -3,6 +3,7 @@ import { ShieldCheck, UserCheck } from 'lucide-react';
 import { BRAND_INFO } from '../data/seedCatalog';
 import type { AppView, LanguageCode, UserProfile } from '../types';
 import { TRANSLATIONS } from '../utils/i18n';
+import { PWAInstallButton } from './InstallAppControls';
 
 interface FooterProps {
   onNavigate: (view: AppView) => void;
@@ -89,6 +90,7 @@ export function Footer({
                 {portalLabel}
               </button>
             )}
+            <PWAInstallButton variant="footer" />
           </div>
         </div>
 
