@@ -5,9 +5,11 @@ import {
   Bell,
   Box,
   CalendarCheck,
+  Check,
   CheckCircle2,
   ClipboardList,
   Clock,
+  Copy,
   Download,
   ExternalLink,
   Factory,
@@ -63,6 +65,8 @@ import {
   buildDeliveryCsv,
   buildManufacturingCsv,
   buildOrdersCsv,
+  checkPinDelivery,
+  computeCreditSummary,
   computeOperationsSummary,
   downloadCsvFile,
   formatDurationMinutes,
@@ -78,6 +82,7 @@ import {
   LOW_STOCK_THRESHOLD,
 } from '../utils/storeLogic';
 import { DashboardShell, type DrawerNavGroup, type DrawerQuickAction } from './DashboardShell';
+import { DeliveryRunSheetModal } from './DeliveryRunSheetModal';
 import { ProductArtwork } from './ProductArtwork';
 import { ProfileSecuritySection } from './ProfileSecuritySection';
 import { SalesInsightsSection } from './SalesInsightsSection';
@@ -164,10 +169,17 @@ export function StaffDashboardView({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Filters
+  // Filters & OP controls
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
+  const [orderPinZone, setOrderPinZone] = useState<'all' | 'express' | 'outside'>('all');
+  const [orderSort, setOrderSort] = useState<'newest' | 'oldest' | 'highest' | 'lowest' | 'pin'>('newest');
   const [orderViewMode, setOrderViewMode] = useState<'list' | 'area'>('list');
   const [query, setQuery] = useState('');
+  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
+  const [bulkAssignee, setBulkAssignee] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [runSheetOpen, setRunSheetOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [invQuery, setInvQuery] = useState('');
   const [invCategory, setInvCategory] = useState<'all' | ProductCategory>('all');
   const [invStockFilter, setInvStockFilter] = useState<'all' | 'low' | 'out'>('all');
@@ -296,10 +308,31 @@ export function StaffDashboardView({
     [orders]
   );
 
+  const creditSummary = useMemo(
+    () => computeCreditSummary(creditEntries, today),
+    [creditEntries, today]
+  );
+
+  const expressOrdersCount = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          o.status !== 'Delivered' &&
+          o.status !== 'Cancelled' &&
+          checkPinDelivery(o.delivery.pin).serviceable
+      ).length,
+    [orders]
+  );
+
   const filteredOrders = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return orders.filter((o) => {
+    const list = orders.filter((o) => {
       if (statusFilter !== 'all' && o.status !== statusFilter) return false;
+      if (orderPinZone !== 'all') {
+        const isExpress = checkPinDelivery(o.delivery.pin).serviceable;
+        if (orderPinZone === 'express' && !isExpress) return false;
+        if (orderPinZone === 'outside' && isExpress) return false;
+      }
       if (!needle) return true;
       const text = [
         o.id,
@@ -315,7 +348,95 @@ export function StaffDashboardView({
         .toLowerCase();
       return text.includes(needle);
     });
-  }, [orders, statusFilter, query]);
+    const sorted = [...list];
+    if (orderSort === 'oldest') {
+      sorted.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    } else if (orderSort === 'highest') {
+      sorted.sort((a, b) => (Number(b.total) || 0) - (Number(a.total) || 0));
+    } else if (orderSort === 'lowest') {
+      sorted.sort((a, b) => (Number(a.total) || 0) - (Number(b.total) || 0));
+    } else if (orderSort === 'pin') {
+      sorted.sort((a, b) => (a.delivery.pin || '').localeCompare(b.delivery.pin || ''));
+    } else {
+      sorted.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+    return sorted;
+  }, [orders, statusFilter, orderPinZone, orderSort, query]);
+
+  const copyText = (value: string, key: string, label: string) => {
+    if (!value) return;
+    navigator.clipboard?.writeText(value).catch(() => {});
+    setCopiedId(key);
+    onNotify(`Copied ${label}.`);
+    window.setTimeout(() => {
+      setCopiedId((prev) => (prev === key ? null : prev));
+    }, 1800);
+  };
+
+  const toggleSelectOrder = (id: string) => {
+    setSelectedOrderIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectVisible = () => {
+    const visibleIds = filteredOrders.map((o) => o.id);
+    const allSelected =
+      visibleIds.length > 0 && visibleIds.every((id) => selectedOrderIds.includes(id));
+    if (allSelected) {
+      setSelectedOrderIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedOrderIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
+
+  const runBulkOrderUpdate = async (
+    patch: { status?: OrderStatus; paymentStatus?: PaymentStatus; assignedTo?: string },
+    successLabel: string
+  ) => {
+    if (selectedOrderIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const updates: Order[] = [];
+      for (const id of selectedOrderIds) {
+        const effectivePatch = { ...patch };
+        if (patch.status === 'Delivered' && !patch.paymentStatus) {
+          effectivePatch.paymentStatus = 'Paid';
+        }
+        const updated = await updateStaffOrder(id, effectivePatch);
+        updates.push(updated);
+      }
+      const map = new Map(updates.map((u) => [u.id, u]));
+      setOrders((prev) => prev.map((o) => map.get(o.id) || o));
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const u of updates) {
+          next[u.id] = {
+            status: u.status,
+            paymentStatus: u.paymentStatus,
+            assignedTo: u.assignedTo,
+          };
+        }
+        return next;
+      });
+      const freshSummary = await fetchStaffSummary();
+      setSummary(freshSummary);
+      setSelectedOrderIds([]);
+      if (patch.assignedTo !== undefined) setBulkAssignee('');
+      onNotify(`${successLabel} (${updates.length} order(s)).`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Bulk update failed.', true);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const exportSelectedOrdersCsv = () => {
+    const chosen = orders.filter((o) => selectedOrderIds.includes(o.id));
+    if (chosen.length === 0) return;
+    downloadCsvFile(`bandanas-selected-orders-${today}.csv`, buildOrdersCsv(chosen));
+    onNotify(`Exported ${chosen.length} selected order(s).`);
+  };
 
   const filteredInventory = useMemo(() => {
     const needle = invQuery.trim().toLowerCase();
@@ -455,7 +576,7 @@ export function StaffDashboardView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-full sm:w-64">
+          <div className="relative w-full sm:w-56">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#b8a3a7]"
               aria-hidden="true"
@@ -472,6 +593,42 @@ export function StaffDashboardView({
               className="field-input rounded-sm py-2 pl-9 pr-3 text-xs"
             />
           </div>
+          <select
+            aria-label="Filter by delivery zone"
+            value={orderPinZone}
+            onChange={(e) => setOrderPinZone(e.target.value as 'all' | 'express' | 'outside')}
+            className="field-input rounded-sm px-2.5 py-2 text-xs w-auto"
+          >
+            <option value="all">All zones</option>
+            <option value="express">48-Hr Zone</option>
+            <option value="outside">Outside 48h</option>
+          </select>
+          <select
+            aria-label="Sort orders"
+            value={orderSort}
+            onChange={(e) =>
+              setOrderSort(
+                e.target.value as 'newest' | 'oldest' | 'highest' | 'lowest' | 'pin'
+              )
+            }
+            className="field-input rounded-sm px-2.5 py-2 text-xs w-auto"
+          >
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="highest">Highest total</option>
+            <option value="lowest">Lowest total</option>
+            <option value="pin">By PIN code</option>
+          </select>
+          <button
+            type="button"
+            onClick={toggleSelectVisible}
+            className="outline-button rounded-sm px-2.5 py-2 text-xs font-medium cursor-pointer"
+          >
+            {filteredOrders.length > 0 &&
+            filteredOrders.every((o) => selectedOrderIds.includes(o.id))
+              ? 'Deselect Visible'
+              : 'Select Visible'}
+          </button>
           <button
             type="button"
             onClick={() => setOrderViewMode((m) => (m === 'list' ? 'area' : 'list'))}
@@ -486,6 +643,14 @@ export function StaffDashboardView({
           </button>
           <button
             type="button"
+            onClick={() => setRunSheetOpen(true)}
+            className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-2 text-xs font-medium cursor-pointer"
+          >
+            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Print Run Sheet</span>
+          </button>
+          <button
+            type="button"
             onClick={() => {
               downloadCsvFile(`bandanas-orders-${today}.csv`, buildOrdersCsv(filteredOrders));
               onNotify(`Exported ${filteredOrders.length} order(s) to CSV.`);
@@ -497,6 +662,85 @@ export function StaffDashboardView({
           </button>
         </div>
       </div>
+
+      {selectedOrderIds.length > 0 && (
+        <div className="surface-card rounded-sm border-[#e6cb91]/40 bg-[#2a0c18] p-3 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-[#e6cb91] mr-1 tabular-nums">
+            {selectedOrderIds.length} selected
+          </span>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => runBulkOrderUpdate({ status: 'Packed' }, 'Marked Packed')}
+            className="outline-button rounded-sm px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+          >
+            Mark Packed
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() =>
+              runBulkOrderUpdate({ status: 'Out for delivery' }, 'Marked Out for delivery')
+            }
+            className="outline-button rounded-sm px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+          >
+            Out for delivery
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => runBulkOrderUpdate({ status: 'Delivered' }, 'Marked Delivered')}
+            className="gold-button rounded-sm px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+          >
+            Delivered
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => runBulkOrderUpdate({ paymentStatus: 'Paid' }, 'Marked Paid')}
+            className="outline-button rounded-sm px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+          >
+            Mark Paid
+          </button>
+          <div className="flex items-center gap-1">
+            <input
+              type="text"
+              value={bulkAssignee}
+              onChange={(e) => setBulkAssignee(e.target.value)}
+              placeholder="Assign to…"
+              className="field-input rounded-sm px-2 py-1 text-[11px] w-32"
+            />
+            <button
+              type="button"
+              disabled={bulkBusy || !bulkAssignee.trim()}
+              onClick={() =>
+                runBulkOrderUpdate(
+                  { assignedTo: bulkAssignee.trim() },
+                  `Assigned to ${bulkAssignee.trim()}`
+                )
+              }
+              className="outline-button rounded-sm px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+            >
+              Assign
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={exportSelectedOrdersCsv}
+            className="outline-button inline-flex items-center gap-1 rounded-sm px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+          >
+            <Download className="h-3 w-3" aria-hidden="true" />
+            <span>CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedOrderIds([])}
+            className="text-[11px] text-[#b8a3a7] hover:text-[#fff7ec] ml-auto cursor-pointer"
+          >
+            Clear
+          </button>
+        </div>
+      )}
 
       {loading ? (
         <div className="surface-card rounded-sm p-12 text-center text-sm text-[#c4b2b5]">
@@ -561,18 +805,48 @@ export function StaffDashboardView({
               draft.status !== order.status ||
               draft.paymentStatus !== order.paymentStatus ||
               draft.assignedTo !== order.assignedTo;
+            const isSelected = selectedOrderIds.includes(order.id);
+            const pinInfo = checkPinDelivery(order.delivery.pin);
 
             return (
-              <article key={order.id} className="surface-card rounded-sm overflow-hidden">
+              <article
+                key={order.id}
+                className={`surface-card rounded-sm overflow-hidden ${
+                  isSelected ? 'border-[#e6cb91]/60' : ''
+                }`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#d9b875]/14 bg-[#220914] px-5 py-3 text-xs">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select order ${order.id}`}
+                      checked={isSelected}
+                      onChange={() => toggleSelectOrder(order.id)}
+                      className="h-3.5 w-3.5 accent-[#e6cb91] cursor-pointer"
+                    />
                     <span className="tabular-nums font-semibold text-[#e6cb91]">{order.id}</span>
+                    <button
+                      type="button"
+                      aria-label={`Copy order ID ${order.id}`}
+                      onClick={() => copyText(order.id, `id-${order.id}`, 'order ID')}
+                      className="text-[#b8a3a7] hover:text-[#e6cb91] cursor-pointer"
+                    >
+                      {copiedId === `id-${order.id}` ? (
+                        <Check className="h-3 w-3 text-[#7ed9a6]" aria-hidden="true" />
+                      ) : (
+                        <Copy className="h-3 w-3" aria-hidden="true" />
+                      )}
+                    </button>
                     <span className="text-[#8e7a7f]">·</span>
                     <span className="tabular-nums text-[#c9b7ba]">
                       {new Date(order.createdAt).toLocaleString('en-IN')}
                     </span>
                     <span className="text-[#8e7a7f]">·</span>
                     <span className="text-[#fff7ec] font-medium">{order.status}</span>
+                    <span className="text-[#8e7a7f]">·</span>
+                    <span className={pinInfo.serviceable ? 'text-[#7ed9a6]' : 'text-[#b8a3a7]'}>
+                      {pinInfo.serviceable ? '48h Zone' : 'Outside 48h'}
+                    </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-3 text-[#d4c2c5]">
                     <span>
@@ -649,15 +923,49 @@ export function StaffDashboardView({
                     <div className="text-sm font-medium text-[#fff7ec]">
                       {order.delivery.recipient}
                     </div>
-                    <div className="tabular-nums text-[#e8d9d2]">{order.delivery.phone}</div>
+                    <div className="flex items-center gap-1.5 tabular-nums text-[#e8d9d2]">
+                      <span>{order.delivery.phone}</span>
+                      <button
+                        type="button"
+                        aria-label={`Copy phone for ${order.id}`}
+                        onClick={() => copyText(order.delivery.phone, `ph-${order.id}`, 'phone')}
+                        className="text-[#b8a3a7] hover:text-[#e6cb91] cursor-pointer"
+                      >
+                        {copiedId === `ph-${order.id}` ? (
+                          <Check className="h-3 w-3 text-[#7ed9a6]" aria-hidden="true" />
+                        ) : (
+                          <Copy className="h-3 w-3" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
                     {order.customer?.email && (
                       <div className="text-[#b8a3a7]">{order.customer.email}</div>
                     )}
-                    <div className="pt-1 leading-relaxed">
-                      {order.delivery.address}
-                      <br />
-                      {order.delivery.city}, {order.delivery.state} —{' '}
-                      <span className="tabular-nums text-[#fff7ec]">{order.delivery.pin}</span>
+                    <div className="flex items-start gap-1.5 pt-1 leading-relaxed">
+                      <div>
+                        {order.delivery.address}
+                        <br />
+                        {order.delivery.city}, {order.delivery.state} —{' '}
+                        <span className="tabular-nums text-[#fff7ec]">{order.delivery.pin}</span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Copy address for ${order.id}`}
+                        onClick={() =>
+                          copyText(
+                            `${order.delivery.address}, ${order.delivery.city}, ${order.delivery.state} ${order.delivery.pin}`,
+                            `ad-${order.id}`,
+                            'address'
+                          )
+                        }
+                        className="mt-0.5 shrink-0 text-[#b8a3a7] hover:text-[#e6cb91] cursor-pointer"
+                      >
+                        {copiedId === `ad-${order.id}` ? (
+                          <Check className="h-3 w-3 text-[#7ed9a6]" aria-hidden="true" />
+                        ) : (
+                          <Copy className="h-3 w-3" aria-hidden="true" />
+                        )}
+                      </button>
                     </div>
                     {order.delivery.landmark && (
                       <div className="text-[#b8a3a7]">Landmark: {order.delivery.landmark}</div>
@@ -1233,47 +1541,131 @@ export function StaffDashboardView({
     </div>
   );
 
+  const queueChips = [
+    {
+      label: 'New',
+      value: countByStatus('New'),
+      tone: 'text-[#e6cb91]',
+      onClick: () => {
+        setTab('orders');
+        setStatusFilter('New');
+        setOrderPinZone('all');
+      },
+    },
+    {
+      label: 'Confirmed',
+      value: countByStatus('Confirmed'),
+      tone: 'text-[#d8c7c4]',
+      onClick: () => {
+        setTab('orders');
+        setStatusFilter('Confirmed');
+        setOrderPinZone('all');
+      },
+    },
+    {
+      label: 'Packed',
+      value: countByStatus('Packed'),
+      tone: 'text-[#f2d089]',
+      onClick: () => {
+        setTab('orders');
+        setStatusFilter('Packed');
+        setOrderPinZone('all');
+      },
+    },
+    {
+      label: 'Out for delivery',
+      value: countByStatus('Out for delivery'),
+      tone: 'text-[#9ec5ff]',
+      onClick: () => {
+        setTab('orders');
+        setStatusFilter('Out for delivery');
+        setOrderPinZone('all');
+      },
+    },
+    {
+      label: '48-Hr Zone',
+      value: expressOrdersCount,
+      tone: 'text-[#7ed9a6]',
+      onClick: () => {
+        setTab('orders');
+        setStatusFilter('all');
+        setOrderPinZone('express');
+      },
+    },
+    {
+      label: 'Open Udhar',
+      value: formatINR(creditSummary.pendingBalance),
+      tone: creditSummary.pendingBalance > 0 ? 'text-[#f2d089]' : 'text-[#b8a3a7]',
+      onClick: () => setTab('credit_ledger'),
+    },
+  ];
+
   return (
-    <DashboardShell
-      portalLabel="Staff Panel"
-      userName={user.name}
-      userEmail={user.email}
-      roleLabel={department.charAt(0).toUpperCase() + department.slice(1)}
-      pageTitle={pageTitleMap[tab]}
-      pageSubtitle={
-        summary?.serverTime
-          ? `Live cloud sync · Refreshed ${new Date(summary.serverTime).toLocaleTimeString('en-IN')}`
-          : 'Live cloud operations desk'
-      }
-      topDrawerSlot={topDrawerSlot}
-      groups={drawerGroups}
-      quickActions={drawerQuickActions}
-      onRefresh={() => loadAll(true)}
-      refreshing={refreshing}
-      toolbarActions={
-        <>
-          <button
-            type="button"
-            onClick={() => {
-              setDepartment('manager');
-              setTab('workstation');
-            }}
-            className="gold-button inline-flex items-center gap-1.5 rounded-sm px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
-          >
-            <LayoutDashboard className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Manager Hub</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setDepartment(null)}
-            className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-2 text-xs font-medium cursor-pointer whitespace-nowrap"
-          >
-            <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Switch Role</span>
-          </button>
-        </>
-      }
-    >
+    <>
+      <div className={runSheetOpen ? 'print:hidden' : ''}>
+        <DashboardShell
+          portalLabel="Staff Panel"
+          userName={user.name}
+          userEmail={user.email}
+          roleLabel={department.charAt(0).toUpperCase() + department.slice(1)}
+          pageTitle={pageTitleMap[tab]}
+          pageSubtitle={
+            summary?.serverTime
+              ? `Live cloud sync · Refreshed ${new Date(summary.serverTime).toLocaleTimeString('en-IN')}`
+              : 'Live cloud operations desk'
+          }
+          topDrawerSlot={topDrawerSlot}
+          groups={drawerGroups}
+          quickActions={drawerQuickActions}
+          onRefresh={() => loadAll(true)}
+          refreshing={refreshing}
+          headerSlot={
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+              {queueChips.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={chip.onClick}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-sm border border-[#d9b875]/20 bg-[#220914] px-2.5 py-1 text-[11px] hover:border-[#e6cb91]/60 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <span className="text-[#b8a3a7]">{chip.label}</span>
+                  <span className={`font-semibold tabular-nums ${chip.tone}`}>{chip.value}</span>
+                </button>
+              ))}
+            </div>
+          }
+          toolbarActions={
+            <>
+              <button
+                type="button"
+                onClick={() => setRunSheetOpen(true)}
+                className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-2 text-xs font-medium cursor-pointer whitespace-nowrap"
+              >
+                <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Run Sheet</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDepartment('manager');
+                  setTab('workstation');
+                }}
+                className="gold-button inline-flex items-center gap-1.5 rounded-sm px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <LayoutDashboard className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Manager Hub</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDepartment(null)}
+                className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-2 text-xs font-medium cursor-pointer whitespace-nowrap"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Switch Role</span>
+              </button>
+            </>
+          }
+        >
       {/* ACTIVE WORKSTATION */}
       {tab === 'workstation' && department === 'manufacturer' && (
         <ManufacturerPanel
@@ -1720,6 +2112,17 @@ export function StaffDashboardView({
           onNotify={onNotify}
         />
       )}
-    </DashboardShell>
+        </DashboardShell>
+      </div>
+      <DeliveryRunSheetModal
+        open={runSheetOpen}
+        orders={
+          selectedOrderIds.length > 0
+            ? filteredOrders.filter((o) => selectedOrderIds.includes(o.id))
+            : filteredOrders
+        }
+        onClose={() => setRunSheetOpen(false)}
+      />
+    </>
   );
 }

@@ -196,7 +196,7 @@ export const BRAND_INFO = {
   email: 'bandanasugandhidhup@gmail.com',
   facebook: 'Bandana Sugandhi Agarbatti',
   devCredit: 'Made by Silence Devs',
-  devPhone: '+91 6290514708',
+  devPhone: '+918479976626',
   freeShippingThreshold: 0,
   flatShippingFee: 0,
 };

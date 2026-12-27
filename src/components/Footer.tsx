@@ -100,7 +100,13 @@ export function Footer({
             © {new Date().getFullYear()} {BRAND_INFO.name}. {t.hero.metaLine}.
           </span>
           <span>
-            {BRAND_INFO.devCredit} · {BRAND_INFO.devPhone}
+            {BRAND_INFO.devCredit} ·{' '}
+            <a
+              href={`tel:${BRAND_INFO.devPhone.replace(/\s+/g, '')}`}
+              className="tabular-nums underline-offset-2 hover:text-[var(--accent)] hover:underline"
+            >
+              {BRAND_INFO.devPhone}
+            </a>
           </span>
         </div>
 
