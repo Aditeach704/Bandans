@@ -25,9 +25,12 @@ import {
   clampTip,
   computeCouponDiscount,
   DELIVERY_PROMISE,
+  formatDukandarQuantity,
+  formatDukandarUnitShort,
   formatINR,
   formatProductPriceDisplay,
   getAllowedPrices,
+  getDukandarPackConfig,
   isDukandarRole,
   MAX_QTY_PER_ITEM,
   MAX_TIP_AMOUNT,
@@ -157,13 +160,18 @@ export function CartDrawer({
   const isExpressReady = hasSavedExpressProfile(currentUser);
 
   useEffect(() => {
-    if (open && lines.length > 0 && initialStep === 'checkout') {
+    if (!open) return;
+    if (lines.length > 0 && initialStep === 'checkout') {
       setStep(currentUser ? 'checkout' : 'auth');
-    } else if (open && step === 'confirmed' && !confirmedOrder) {
+    } else if (step === 'confirmed' && !confirmedOrder) {
       setStep('bag');
-    } else if (open && step === 'auth' && currentUser) {
+    } else if (step === 'auth' && currentUser) {
       setStep('checkout');
+    } else if (initialStep === 'bag' && step !== 'confirmed') {
+      setStep('bag');
     }
+    // Only reset step when drawer opens or initialStep/auth changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialStep, currentUser]);
 
   useEffect(() => {
@@ -265,11 +273,13 @@ export function CartDrawer({
     setSubmitting(true);
     try {
       const result = await placeOrder({
-        items: lines.map((l) => ({
-          productId: l.product.id,
-          unitPrice: l.baseUnitPrice,
-          quantity: l.quantity,
-        })),
+        items: lines
+          .filter((l) => !l.isFreeGift)
+          .map((l) => ({
+            productId: l.product.id,
+            unitPrice: l.variantPrice ?? l.baseUnitPrice,
+            quantity: l.quantity,
+          })),
         delivery: lockedDelivery,
         paymentMethod: 'cod',
         tip: clampTip(tipAmount),
@@ -484,11 +494,11 @@ export function CartDrawer({
                 <div className="divide-y divide-[var(--line)]">
                   {confirmedOrder.items.map((item) => (
                     <div key={`${item.productId}-${item.unitPrice}`} className="flex justify-between gap-2 py-1.5">
-                      <span className="text-[var(--ink-primary)]">
-                        {item.name} × {item.quantity}
+                      <span className={item.isFreeGift ? 'text-[var(--success)] font-medium' : 'text-[var(--ink-primary)]'}>
+                        {item.name} × {item.unitLabel || item.quantity}
                       </span>
-                      <span className="tabular-nums font-medium text-[var(--ink-primary)]">
-                        {formatINR(item.lineTotal)}
+                      <span className={`tabular-nums font-medium shrink-0 ${item.isFreeGift ? 'text-[var(--success)] font-bold' : 'text-[var(--ink-primary)]'}`}>
+                        {item.isFreeGift ? 'FREE (₹0)' : formatINR(item.lineTotal)}
                       </span>
                     </div>
                   ))}
@@ -589,79 +599,164 @@ export function CartDrawer({
 
                 <div className="divide-y divide-[var(--line)]">
                   {lines.map(
-                    ({ lineKey, product, baseUnitPrice, unitPrice, quantity, lineTotal }) => (
-                      <div key={lineKey} className="flex gap-3.5 py-4 first:pt-0">
-                        <div className="h-16 w-20 shrink-0 overflow-hidden rounded-sm border border-[var(--line)]">
-                          <ProductArtwork product={product} className="h-full w-full" compact />
-                        </div>
-                        <div className="flex flex-1 flex-col min-w-0">
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <h3 className="font-display text-lg font-semibold text-[var(--ink-primary)] truncate">
-                                {product.name}
-                              </h3>
-                              <p className="text-xs text-[var(--ink-muted)] tabular-nums">
-                                {formatINR(unitPrice)} / pc
-                                {isDukandar && (
-                                  <>
-                                    {' · '}
-                                    <span className="line-through">{formatINR(baseUnitPrice)}</span>
-                                    <span className="ml-1 font-semibold text-[var(--accent-gold)]">
-                                      USP
+                    ({
+                      lineKey,
+                      product,
+                      variantPrice,
+                      baseUnitPrice,
+                      unitPrice,
+                      quantity,
+                      lineTotal,
+                      unitLabel,
+                      isFreeGift,
+                      giftNote,
+                    }) => {
+                      const keyPrice = variantPrice ?? baseUnitPrice;
+                      const dukanCfg = isDukandar ? getDukandarPackConfig(product) : null;
+                      const stepQty = dukanCfg ? dukanCfg.stepQty : 1;
+                      const minQty = dukanCfg ? dukanCfg.minQty : 1;
+                      const snapQty = (val: number) => {
+                        const raw = Number(val);
+                        const clean = Number.isFinite(raw) ? raw : minQty;
+                        const snapped =
+                          dukanCfg && dukanCfg.allowHalf
+                            ? Math.round(clean * 2) / 2
+                            : Math.floor(clean);
+                        return Math.min(MAX_QTY_PER_ITEM, Math.max(minQty, snapped));
+                      };
+
+                      if (isFreeGift) {
+                        return (
+                          <div
+                            key={lineKey}
+                            className="flex gap-3.5 py-3 px-2 my-1 rounded-sm border border-[var(--success-line)] bg-[var(--success-bg)]"
+                          >
+                            <div className="h-14 w-16 shrink-0 overflow-hidden rounded-sm border border-[var(--success-line)]">
+                              <ProductArtwork product={product} className="h-full w-full" compact />
+                            </div>
+                            <div className="flex flex-1 flex-col min-w-0 justify-center">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="inline-block rounded-sm bg-[var(--success)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                                      FREE
                                     </span>
-                                  </>
-                                )}
-                              </p>
+                                    <h3 className="text-sm font-semibold text-[var(--success)] truncate">
+                                      {product.name}
+                                    </h3>
+                                  </div>
+                                  <p className="mt-0.5 text-[11px] font-medium text-[var(--success)]">
+                                    {unitLabel}
+                                    {giftNote ? ` · ${giftNote}` : ''}
+                                  </p>
+                                </div>
+                                <span className="tabular-nums text-sm font-bold text-[var(--success)] shrink-0">
+                                  ₹0
+                                </span>
+                              </div>
                             </div>
-                            <span className="tabular-nums text-sm font-bold text-[var(--accent)] shrink-0">
-                              {formatINR(lineTotal)}
-                            </span>
                           </div>
-                          <div className="mt-2.5 flex items-center justify-between">
-                            <div className="inline-flex items-center rounded-sm border border-[var(--line-strong)]">
+                        );
+                      }
+
+                      return (
+                        <div key={lineKey} className="flex gap-3.5 py-4 first:pt-0">
+                          <div className="h-16 w-20 shrink-0 overflow-hidden rounded-sm border border-[var(--line)]">
+                            <ProductArtwork product={product} className="h-full w-full" compact />
+                          </div>
+                          <div className="flex flex-1 flex-col min-w-0">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <h3 className="font-display text-lg font-semibold text-[var(--ink-primary)] truncate">
+                                  {product.name}
+                                </h3>
+                                <p className="text-xs text-[var(--ink-muted)] tabular-nums">
+                                  {formatINR(unitPrice)} /{' '}
+                                  {isDukandar ? formatDukandarUnitShort(product) : 'pc'}
+                                  {isDukandar && (
+                                    <>
+                                      {' · '}
+                                      <span className="line-through">{formatINR(baseUnitPrice)}</span>
+                                      <span className="ml-1 font-semibold text-[var(--accent-gold)]">
+                                        USP
+                                      </span>
+                                    </>
+                                  )}
+                                </p>
+                                {isDukandar && (
+                                  <p className="text-[11px] font-medium text-[var(--ink-secondary)] tabular-nums mt-0.5">
+                                    {unitLabel || formatDukandarQuantity(quantity, product)}
+                                  </p>
+                                )}
+                                {isDukandar && giftNote && (
+                                  <p className="text-[11px] font-semibold text-[var(--success)] mt-0.5">
+                                    {giftNote}
+                                  </p>
+                                )}
+                              </div>
+                              <span className="tabular-nums text-sm font-bold text-[var(--accent)] shrink-0">
+                                {formatINR(lineTotal)}
+                              </span>
+                            </div>
+                            <div className="mt-2.5 flex items-center justify-between">
+                              <div className="inline-flex items-center rounded-sm border border-[var(--line-strong)]">
+                                <button
+                                  type="button"
+                                  aria-label="Decrease quantity"
+                                  onClick={() => {
+                                    const next = Math.round((quantity - stepQty) * 2) / 2;
+                                    onUpdateQty(product.id, next < minQty ? 0 : next, keyPrice);
+                                  }}
+                                  className="px-2 py-1 text-[var(--accent)] cursor-pointer"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <input
+                                  type="number"
+                                  min={minQty}
+                                  step={stepQty}
+                                  max={MAX_QTY_PER_ITEM}
+                                  value={quantity}
+                                  onChange={(e) =>
+                                    onUpdateQty(
+                                      product.id,
+                                      snapQty(Number(e.target.value)),
+                                      keyPrice
+                                    )
+                                  }
+                                  aria-label="Item quantity"
+                                  className="w-12 bg-transparent text-center text-xs tabular-nums text-[var(--ink-primary)] focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  aria-label="Increase quantity"
+                                  onClick={() =>
+                                    onUpdateQty(
+                                      product.id,
+                                      Math.min(
+                                        MAX_QTY_PER_ITEM,
+                                        Math.round((quantity + stepQty) * 2) / 2
+                                      ),
+                                      keyPrice
+                                    )
+                                  }
+                                  className="px-2 py-1 text-[var(--accent)] cursor-pointer"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                              </div>
                               <button
                                 type="button"
-                                aria-label="Decrease quantity"
-                                onClick={() => onUpdateQty(product.id, quantity - 1, baseUnitPrice)}
-                                className="px-2 py-1 text-[var(--accent)] cursor-pointer"
+                                onClick={() => onUpdateQty(product.id, 0, keyPrice)}
+                                className="text-xs text-[var(--ink-muted)] hover:text-[var(--danger)] inline-flex items-center gap-1 cursor-pointer"
                               >
-                                <Minus className="h-3 w-3" />
-                              </button>
-                              <input
-                                type="number"
-                                min={1}
-                                max={MAX_QTY_PER_ITEM}
-                                value={quantity}
-                                onChange={(e) =>
-                                  onUpdateQty(
-                                    product.id,
-                                    Math.min(MAX_QTY_PER_ITEM, Math.max(1, Number(e.target.value) || 1)),
-                                    baseUnitPrice
-                                  )
-                                }
-                                aria-label="Item quantity"
-                                className="w-12 bg-transparent text-center text-xs tabular-nums text-[var(--ink-primary)] focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                aria-label="Increase quantity"
-                                onClick={() => onUpdateQty(product.id, quantity + 1, baseUnitPrice)}
-                                className="px-2 py-1 text-[var(--accent)] cursor-pointer"
-                              >
-                                <Plus className="h-3 w-3" />
+                                <Trash2 className="h-3.5 w-3.5" />
                               </button>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => onUpdateQty(product.id, 0, baseUnitPrice)}
-                              className="text-xs text-[var(--ink-muted)] hover:text-[var(--danger)] inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
                           </div>
                         </div>
-                      </div>
-                    )
+                      );
+                    }
                   )}
                 </div>
 
@@ -949,6 +1044,36 @@ export function CartDrawer({
                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{DELIVERY_PROMISE} · Free shipping (₹0)</span>
               </div>
+
+              {isDukandar && lines.length > 0 && (
+                <div className="surface-subtle rounded-md border border-[var(--accent-gold)]/40 p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] pb-1.5">
+                    <span className="font-bold uppercase tracking-wider text-[var(--accent-gold)]">
+                      Dukan USP Order Summary
+                    </span>
+                    <span className="text-[11px] text-[var(--ink-muted)]">Dozen / Pack rates</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {lines.map((l) => (
+                      <div key={l.lineKey} className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className={l.isFreeGift ? 'font-semibold text-[var(--success)]' : 'font-medium text-[var(--ink-primary)]'}>
+                            {l.isFreeGift ? 'FREE: ' : ''}
+                            {l.product.name}
+                          </div>
+                          <div className="text-[11px] text-[var(--ink-muted)] tabular-nums">
+                            {l.unitLabel || formatDukandarQuantity(l.quantity, l.product)}
+                            {!l.isFreeGift ? ` · ${formatINR(l.unitPrice)} / ${formatDukandarUnitShort(l.product)}` : ''}
+                          </div>
+                        </div>
+                        <span className={`tabular-nums font-semibold shrink-0 ${l.isFreeGift ? 'text-[var(--success)]' : 'text-[var(--ink-primary)]'}`}>
+                          {l.isFreeGift ? 'FREE' : formatINR(l.lineTotal)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Express Checkout Saved Address Card vs Editable Form */}
               {isExpressReady && !editingAddress && currentUser?.defaultAddress ? (

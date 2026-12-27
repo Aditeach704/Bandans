@@ -71,11 +71,14 @@ import type {
 import {
   calculateTotals,
   canCancelOrder,
-  clampQuantity,
+  clampQuantityForProduct,
   clampTip,
   computeCouponDiscount,
   csvEscape,
+  formatDukandarQuantity,
   generateOrderId,
+  getDukandarGiftCount,
+  getDukandarPackConfig,
   getDukandarPrice,
   getLowStockSummary,
   isDukandarRole,
@@ -191,19 +194,74 @@ function mapOrderDoc(id: string, data: Record<string, unknown>): Order {
 }
 
 function mapProductDoc(id: string, data: Record<string, unknown>): Product {
+  const seed = SEED_PRODUCTS.find((p) => p.id === id);
+  const rawUspOpts =
+    data.uspOptions && typeof data.uspOptions === 'object' && !Array.isArray(data.uspOptions)
+      ? (data.uspOptions as Record<string, unknown>)
+      : null;
+  const parsedUspOpts: Record<string, number> = {};
+  if (rawUspOpts) {
+    for (const [k, v] of Object.entries(rawUspOpts)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0) parsedUspOpts[String(k)] = n;
+    }
+  }
+  const hasExplicitUspOpts = Object.keys(parsedUspOpts).length > 0;
+  const rawGift =
+    data.dukandarFreeGift && typeof data.dukandarFreeGift === 'object'
+      ? (data.dukandarFreeGift as Record<string, unknown>)
+      : null;
+  const dukandarFreeGift =
+    rawGift &&
+    typeof rawGift.productId === 'string' &&
+    typeof rawGift.name === 'string' &&
+    Number(rawGift.qtyPerFullPack) > 0
+      ? {
+          productId: rawGift.productId,
+          name: rawGift.name,
+          qtyPerFullPack: Math.floor(Number(rawGift.qtyPerFullPack)),
+          minPacks: Math.max(1, Math.floor(Number(rawGift.minPacks) || 1)),
+        }
+      : seed?.dukandarFreeGift;
+
   return {
     id,
     name: String(data.name || ''),
     category: (data.category as ProductCategory) || 'agarbatti',
     price: Number(data.price ?? 0),
-    ...(typeof data.usp === 'number' && data.usp > 0 ? { usp: data.usp } : {}),
+    ...(typeof data.usp === 'number' && data.usp > 0
+      ? { usp: data.usp }
+      : seed?.usp
+      ? { usp: seed.usp }
+      : {}),
+    ...(hasExplicitUspOpts
+      ? { uspOptions: parsedUspOpts }
+      : seed?.uspOptions
+      ? { uspOptions: { ...seed.uspOptions } }
+      : {}),
+    ...(typeof data.dukandarPackSize === 'number' && data.dukandarPackSize > 0
+      ? { dukandarPackSize: Math.round(data.dukandarPackSize) }
+      : seed?.dukandarPackSize
+      ? { dukandarPackSize: seed.dukandarPackSize }
+      : {}),
+    ...(data.dukandarUnit === 'dozen' || data.dukandarUnit === 'pack'
+      ? { dukandarUnit: data.dukandarUnit }
+      : seed?.dukandarUnit
+      ? { dukandarUnit: seed.dukandarUnit }
+      : {}),
+    ...(typeof data.dukandarAllowHalf === 'boolean'
+      ? { dukandarAllowHalf: data.dukandarAllowHalf }
+      : seed?.dukandarAllowHalf !== undefined
+      ? { dukandarAllowHalf: seed.dukandarAllowHalf }
+      : {}),
+    ...(dukandarFreeGift ? { dukandarFreeGift } : {}),
     ...(Array.isArray(data.priceOptions) && data.priceOptions.length > 0
       ? { priceOptions: data.priceOptions.map(Number) }
       : {}),
-    pack: String(data.pack || 'Per piece'),
-    description: String(data.description || ''),
-    image: String(data.image || ''),
-    stock: Number(data.stock ?? 0),
+    pack: String(data.pack || seed?.pack || 'Per piece'),
+    description: String(data.description || seed?.description || ''),
+    image: String(data.image || seed?.image || ''),
+    stock: Number(data.stock ?? seed?.stock ?? 0),
     ...(data.isCombo === true ? { isCombo: true } : {}),
     ...(typeof data.bundleItems === 'string' && data.bundleItems ? { bundleItems: data.bundleItems } : {}),
     updatedAt: toIsoString(data.updatedAt),
@@ -574,7 +632,29 @@ export async function fetchProducts(): Promise<Product[]> {
     if (snap.empty) {
       return SEED_PRODUCTS.map((p) => ({ ...p }));
     }
-    return snap.docs.map((d) => mapProductDoc(d.id, d.data() as Record<string, unknown>));
+    const remoteMap = new Map<string, Product>();
+    for (const d of snap.docs) {
+      const mapped = mapProductDoc(d.id, d.data() as Record<string, unknown>);
+      if (
+        mapped.category === 'combo' ||
+        mapped.isCombo ||
+        mapped.id === 'daily-puja-combo' ||
+        mapped.id === 'evening-arati-combo' ||
+        mapped.id === 'festival-puja-combo'
+      ) {
+        continue;
+      }
+      remoteMap.set(d.id, mapped);
+    }
+    const merged: Product[] = [];
+    for (const seed of SEED_PRODUCTS) {
+      merged.push(remoteMap.get(seed.id) || { ...seed });
+      remoteMap.delete(seed.id);
+    }
+    for (const extra of remoteMap.values()) {
+      merged.push(extra);
+    }
+    return merged;
   } catch (error) {
     console.warn('Falling back to starter catalog:', error);
     return SEED_PRODUCTS.map((p) => ({ ...p }));
@@ -599,6 +679,12 @@ export async function syncSeedProductsToFirestore(): Promise<Product[]> {
     if (Array.isArray(p.priceOptions) && p.priceOptions.length > 0) {
       payload.priceOptions = p.priceOptions;
     }
+    if (p.usp && p.usp > 0) payload.usp = p.usp;
+    if (p.uspOptions && Object.keys(p.uspOptions).length > 0) payload.uspOptions = p.uspOptions;
+    if (p.dukandarPackSize) payload.dukandarPackSize = p.dukandarPackSize;
+    if (p.dukandarUnit) payload.dukandarUnit = p.dukandarUnit;
+    if (p.dukandarAllowHalf !== undefined) payload.dukandarAllowHalf = p.dukandarAllowHalf;
+    if (p.dukandarFreeGift) payload.dukandarFreeGift = p.dukandarFreeGift;
     if (p.isCombo) payload.isCombo = true;
     if (p.bundleItems) payload.bundleItems = p.bundleItems.slice(0, 300);
     batch.set(doc(db, COL_PRODUCTS, p.id), payload, { merge: true });
@@ -617,6 +703,10 @@ export async function saveProduct(input: {
   category: ProductCategory;
   price: number;
   usp?: number;
+  uspOptions?: Record<string, number>;
+  dukandarPackSize?: number;
+  dukandarUnit?: 'dozen' | 'pack';
+  dukandarAllowHalf?: boolean;
   priceOptions?: number[];
   pack: string;
   stock: number;
@@ -638,8 +728,17 @@ export async function saveProduct(input: {
   const price = allowedOptions ? allowedOptions[0] : Math.max(1, Number(input.price) || 1);
   const usp =
     input.usp !== undefined && Number.isFinite(Number(input.usp)) && Number(input.usp) > 0
-      ? Math.min(price, Number(input.usp))
+      ? Math.min(100000, Math.round(Number(input.usp) * 100) / 100)
       : undefined;
+  const cleanUspOptions: Record<string, number> = {};
+  if (input.uspOptions && typeof input.uspOptions === 'object') {
+    for (const [k, v] of Object.entries(input.uspOptions)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0 && n <= 100000) {
+        cleanUspOptions[String(k)] = Math.round(n * 100) / 100;
+      }
+    }
+  }
   const stock = Math.max(0, Math.floor(Number(input.stock) || 0));
 
   let id = input.id || slugifyProductId(cleanName) || `item-${randomHex(2).toLowerCase()}`;
@@ -659,6 +758,16 @@ export async function saveProduct(input: {
     updatedAt: serverTimestamp(),
   };
   if (usp !== undefined) payload.usp = usp;
+  if (Object.keys(cleanUspOptions).length > 0) payload.uspOptions = cleanUspOptions;
+  if (input.dukandarPackSize && input.dukandarPackSize > 0) {
+    payload.dukandarPackSize = Math.min(1000, Math.round(input.dukandarPackSize));
+  }
+  if (input.dukandarUnit === 'dozen' || input.dukandarUnit === 'pack') {
+    payload.dukandarUnit = input.dukandarUnit;
+  }
+  if (input.dukandarAllowHalf !== undefined) {
+    payload.dukandarAllowHalf = Boolean(input.dukandarAllowHalf);
+  }
   if (allowedOptions) payload.priceOptions = allowedOptions;
   if (input.category === 'combo' || input.isCombo) payload.isCombo = true;
   if (input.bundleItems?.trim()) payload.bundleItems = input.bundleItems.trim().slice(0, 300);
@@ -864,8 +973,9 @@ export async function placeOrder(input: {
   const catalog = await fetchProducts();
   const catalogMap = new Map(catalog.map((p) => [p.id, p]));
   const items: OrderLineItem[] = [];
+  const giftItems: OrderLineItem[] = [];
 
-  for (const rawItem of input.items.slice(0, 50)) {
+  for (const rawItem of input.items.slice(0, 40)) {
     const product = catalogMap.get(rawItem.productId);
     if (!product) throw new Error('One or more products in your bag are no longer available.');
     const allowedPrices =
@@ -876,26 +986,53 @@ export async function placeOrder(input: {
       rawItem.unitPrice !== undefined && allowedPrices.includes(Number(rawItem.unitPrice))
         ? Number(rawItem.unitPrice)
         : allowedPrices[0];
-    const quantity = clampQuantity(rawItem.quantity);
+    const quantity = clampQuantityForProduct(rawItem.quantity, product, user.role);
+    const cfg = getDukandarPackConfig(product);
     const effectiveUnitPrice = useUsp ? getDukandarPrice(baseUnitPrice, product) : baseUnitPrice;
-    const rawLineTotal = Math.round(baseUnitPrice * quantity * 100) / 100;
+    const compareBase = useUsp ? baseUnitPrice * cfg.packSize : baseUnitPrice;
+    const rawLineTotal = Math.round(compareBase * quantity * 100) / 100;
     const lineTotal = Math.round(effectiveUnitPrice * quantity * 100) / 100;
     const savings = Math.max(0, Math.round((rawLineTotal - lineTotal) * 100) / 100);
     const discountPercent =
-      baseUnitPrice > 0 ? Math.round(((baseUnitPrice - effectiveUnitPrice) / baseUnitPrice) * 100) : 0;
+      compareBase > 0 ? Math.max(0, Math.round(((compareBase - effectiveUnitPrice) / compareBase) * 100)) : 0;
+    const unitLabel = useUsp ? formatDukandarQuantity(quantity, product) : `${quantity} pc`;
+    const pieceCount = useUsp ? Math.round(quantity * cfg.packSize) : quantity;
     const displayName =
       allowedPrices.length > 1 ? `${product.name} (₹${baseUnitPrice})` : product.name;
     items.push({
       productId: allowedPrices.length > 1 ? `${product.id}::${baseUnitPrice}` : product.id,
-      name: useUsp ? `${displayName} [USP]` : displayName,
-      baseUnitPrice,
+      name: useUsp ? `${displayName} [USP · ${unitLabel}]` : displayName,
+      baseUnitPrice: compareBase,
       unitPrice: effectiveUnitPrice,
       discountPercent,
       savings,
       quantity,
       lineTotal,
+      unitLabel,
+      pieceCount,
     });
+
+    if (useUsp) {
+      const giftQty = getDukandarGiftCount(product, quantity);
+      if (giftQty > 0 && product.dukandarFreeGift) {
+        const giftLabel = `${giftQty} packet${giftQty === 1 ? '' : 's'} FREE`;
+        giftItems.push({
+          productId: `gift::${product.id}::${product.dukandarFreeGift.productId}`,
+          name: `FREE Gift: ${product.dukandarFreeGift.name} (with ${Math.floor(quantity + 1e-9)} doz ${product.name})`,
+          baseUnitPrice: 0,
+          unitPrice: 0,
+          discountPercent: 100,
+          savings: 0,
+          quantity: giftQty,
+          lineTotal: 0,
+          unitLabel: giftLabel,
+          pieceCount: giftQty,
+          isFreeGift: true,
+        });
+      }
+    }
   }
+  const allItems = [...items, ...giftItems];
 
   const delivery: DeliveryDetails = {
     recipient: user.name.trim().slice(0, 100),
@@ -952,7 +1089,7 @@ export async function placeOrder(input: {
     },
     orderMode: useUsp ? 'dukan' : 'retail',
     priceType: useUsp ? 'USP' : 'MRP',
-    items,
+    items: allItems,
     rawSubtotal,
     bulkDiscount,
     subtotal,
@@ -1033,7 +1170,7 @@ export async function placeOrder(input: {
     customer: { name: user.name, email: user.email, phone: user.phone || delivery.phone },
     orderMode: useUsp ? 'dukan' : 'retail',
     priceType: useUsp ? 'USP' : 'MRP',
-    items,
+    items: allItems,
     rawSubtotal,
     bulkDiscount,
     subtotal,
@@ -2791,10 +2928,10 @@ export async function deleteAttendanceRecord(attId: string): Promise<void> {
 export const DEFAULT_FESTIVAL_BANNER: FestivalBanner = {
   enabled: false,
   badge: 'Festival Offer',
-  title: 'Puja & Festival Combo Packs Now Live',
-  subtitle: 'Save more on sacred incense, dhuno, and gift bundles with 48-hour delivery.',
-  couponCode: 'PUJA15',
-  ctaLabel: 'Shop Combos',
+  title: 'Festive Agarbatti & Dhuno Collection Live',
+  subtitle: 'Order sacred incense & dhuno packs directly with 48-hour delivery and free shipping.',
+  couponCode: 'PUJA10',
+  ctaLabel: 'Shop Now',
 };
 
 export async function fetchFestivalBanner(): Promise<FestivalBanner> {
@@ -2808,7 +2945,7 @@ export async function fetchFestivalBanner(): Promise<FestivalBanner> {
       title: String(d.title || DEFAULT_FESTIVAL_BANNER.title).slice(0, 120),
       subtitle: String(d.subtitle || '').slice(0, 240),
       couponCode: String(d.couponCode || '').toUpperCase().slice(0, 24),
-      ctaLabel: String(d.ctaLabel || 'Shop Combos').slice(0, 40),
+      ctaLabel: String(d.ctaLabel || 'Shop Now').slice(0, 40),
       updatedAt: toIsoString(d.updatedAt),
     };
   } catch {
@@ -2824,7 +2961,7 @@ export async function saveFestivalBanner(banner: FestivalBanner): Promise<Festiv
     title: banner.title.trim().slice(0, 120),
     subtitle: banner.subtitle.trim().slice(0, 240),
     couponCode: banner.couponCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24),
-    ctaLabel: (banner.ctaLabel.trim() || 'Shop Combos').slice(0, 40),
+    ctaLabel: (banner.ctaLabel.trim() || 'Shop Now').slice(0, 40),
     updatedAt: serverTimestamp(),
   };
   try {

@@ -803,17 +803,17 @@ interface FestivalBannerEditorProps {
 const BANNER_PRESETS: Array<Omit<FestivalBanner, 'enabled' | 'updatedAt'>> = [
   {
     badge: 'Durga Puja Special',
-    title: 'Festive Puja Combos & Dhuno Packs',
-    subtitle: 'Order sacred gift packs now — 48-hour delivery and Free Shipping.',
-    couponCode: 'PUJA15',
-    ctaLabel: 'Shop Combos',
+    title: 'Festive Agarbatti & Dhuno Collection',
+    subtitle: 'Order sacred incense & dhuno packs now — 48-hour delivery and Free Shipping.',
+    couponCode: 'PUJA10',
+    ctaLabel: 'Shop Now',
   },
   {
     badge: 'Diwali Offer',
     title: 'Light Up Every Evening With Pure Fragrance',
-    subtitle: 'Flat discounts on family agarbatti & dhoop cone bundles.',
-    couponCode: 'DIWALI100',
-    ctaLabel: 'View Bundles',
+    subtitle: 'Special festive offers on agarbatti & dhoop packs.',
+    couponCode: 'FESTIVAL20',
+    ctaLabel: 'Explore Now',
   },
   {
     badge: 'Kali Puja',
@@ -889,7 +889,7 @@ export function FestivalBannerEditor({
               </span>
             )}
             <span className="rounded-sm bg-[#e3c27a] px-3.5 py-2 text-[11px] font-semibold text-[#16110b]">
-              {draft.ctaLabel || 'Shop Combos'}
+              {draft.ctaLabel || 'Shop Now'}
             </span>
           </div>
         </div>
@@ -951,7 +951,7 @@ export function FestivalBannerEditor({
               maxLength={40}
               value={draft.ctaLabel}
               onChange={(e) => setDraft((prev) => ({ ...prev, ctaLabel: e.target.value }))}
-              placeholder="Shop Combos"
+              placeholder="Shop Now"
               className="w-full rounded-sm border border-[var(--line)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--ink-primary)]"
             />
           </div>
@@ -963,7 +963,7 @@ export function FestivalBannerEditor({
               required
               value={draft.title}
               onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
-              placeholder="Puja & Festival Combo Packs Now Live"
+              placeholder="Festive Agarbatti & Dhuno Collection Live"
               className="w-full rounded-sm border border-[var(--line)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--ink-primary)]"
             />
           </div>

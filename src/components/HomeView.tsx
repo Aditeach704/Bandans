@@ -7,11 +7,11 @@ import {
   Clock,
   Heart,
   MapPin,
-  Package,
   Search,
   Sparkles,
   Star,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
   FestivalBanner,
@@ -25,11 +25,15 @@ import {
   BULK_SHORTCUTS,
   DELIVERY_PROMISE,
   filterProducts,
+  formatDukandarUnitShort,
+  formatDukandarUnitWord,
   formatINR,
   formatProductPriceDisplay,
   getAllowedPrices,
   getCategoryLabel,
+  getDukandarPackConfig,
   getDukandarPrice,
+  getDukandarQuickQuantities,
   isDukandarRole,
   LOW_STOCK_THRESHOLD,
 } from '../utils/storeLogic';
@@ -44,7 +48,7 @@ const STICKS_IMG = '/src/assets/images/editorial_craft_sticks_1798201653505.jpg'
 const DHOOP_IMG = '/src/assets/images/editorial_dhoop_puja_1798201654592.jpg';
 
 type CatalogFilter = ProductCategory | 'all' | 'favorites';
-const CATEGORIES: CatalogFilter[] = ['all', 'combo', 'agarbatti', 'dhoop', 'dhuno', 'puja', 'favorites'];
+const CATEGORIES: CatalogFilter[] = ['all', 'agarbatti', 'dhoop', 'dhuno', 'puja', 'favorites'];
 
 interface HomeViewProps {
   products: Product[];
@@ -97,11 +101,6 @@ export function HomeView({
   const safeProducts = Array.isArray(products) ? products : [];
   const safeReviews = Array.isArray(reviews) ? reviews : [];
 
-  const comboProducts = useMemo(
-    () => safeProducts.filter((p) => p.category === 'combo' || p.isCombo),
-    [safeProducts]
-  );
-
   const recentProducts = useMemo(() => {
     const map = new Map(safeProducts.map((p) => [p.id, p]));
     return recentlyViewed
@@ -110,17 +109,18 @@ export function HomeView({
       .slice(0, 6);
   }, [safeProducts, recentlyViewed]);
 
+  const wishlistSet = useMemo(() => new Set(wishlist), [wishlist]);
+
   const filtered = useMemo(() => {
     if (category === 'favorites') {
-      const favSet = new Set(wishlist);
       return filterProducts(
-        safeProducts.filter((p) => favSet.has(p.id)),
+        safeProducts.filter((p) => wishlistSet.has(p.id)),
         'all',
         query
       );
     }
     return filterProducts(safeProducts, category, query);
-  }, [safeProducts, category, query, wishlist]);
+  }, [safeProducts, category, query, wishlistSet]);
 
   const ratingByProduct = useMemo(() => {
     const map = new Map<string, { sum: number; count: number }>();
@@ -201,10 +201,10 @@ export function HomeView({
             </div>
             <button
               type="button"
-              onClick={() => scrollToCatalog('combo')}
+              onClick={() => scrollToCatalog('all')}
               className="rounded-sm bg-[#e3c27a] px-4 py-2 text-xs font-semibold text-[#16110b] hover:opacity-90 cursor-pointer whitespace-nowrap"
             >
-              {festivalBanner.ctaLabel || 'Shop Combos'}
+              {festivalBanner.ctaLabel || 'Shop Now'}
             </button>
           </div>
         </section>
@@ -335,6 +335,8 @@ export function HomeView({
                 <img
                   src={HERO_IMG}
                   alt="Lit agarbatti incense stick in a hammered brass holder beside a glowing diya oil lamp"
+                  fetchPriority="high"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
                 />
@@ -391,12 +393,24 @@ export function HomeView({
             </label>
             <input
               id="catalog-search"
-              type="search"
+              type="text"
+              role="searchbox"
+              enterKeyHint="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t.catalog.searchPlaceholder}
-              className="field-input rounded-sm py-2 pl-9 pr-3 text-sm sm:w-64"
+              className="field-input rounded-sm py-2 pl-9 pr-8 text-sm sm:w-64"
             />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer p-0.5"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -411,8 +425,6 @@ export function HomeView({
             const label =
               cat === 'favorites'
                 ? `Favorites (${wishlist.length})`
-                : cat === 'combo'
-                ? 'Combo Packs'
                 : t.catalog.categories[cat];
             return (
               <button
@@ -430,7 +442,6 @@ export function HomeView({
                 {cat === 'favorites' && (
                   <Heart className={`h-3.5 w-3.5 ${active || wishlist.length > 0 ? 'fill-current' : ''}`} aria-hidden="true" />
                 )}
-                {cat === 'combo' && <Package className="h-3.5 w-3.5" aria-hidden="true" />}
                 <span>{label}</span>
               </button>
             );
@@ -444,28 +455,6 @@ export function HomeView({
             </span>
           </span>
         </div>
-
-        {/* Puja & Festival Combo Packs Highlight Strip */}
-        {comboProducts.length > 0 && category === 'all' && !query.trim() && (
-          <div className="mt-6 rounded-md border border-[var(--accent-gold)]/30 bg-[var(--accent-gold-bg)] p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-gold)]">
-                <Package className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Puja &amp; Festival Combo Packs</span>
-              </div>
-              <p className="text-xs sm:text-sm text-[var(--ink-secondary)]">
-                Ready-made bundles for Daily Puja, Evening Arati, and Durga Puja — free shipping &amp; {DELIVERY_PROMISE.toLowerCase()}.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setCategory('combo')}
-              className="gold-button self-start sm:self-auto rounded-sm px-4 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer"
-            >
-              View {comboProducts.length} Combos
-            </button>
-          </div>
-        )}
 
         {/* Product Grid */}
         {loading ? (
@@ -505,7 +494,7 @@ export function HomeView({
               const ratingMeta = ratingByProduct.get(product.id);
               const avgRating = ratingMeta ? (ratingMeta.sum / ratingMeta.count).toFixed(1) : null;
               const isLowStock = product.stock > 0 && product.stock <= LOW_STOCK_THRESHOLD;
-              const isSaved = wishlist.includes(product.id);
+              const isSaved = wishlistSet.has(product.id);
 
               return (
                 <article
@@ -526,19 +515,14 @@ export function HomeView({
                       onClick={() => onToggleWishlist(product.id)}
                       aria-label={isSaved ? `Remove ${product.name} from favorites` : `Save ${product.name} to favorites`}
                       aria-pressed={isSaved}
-                      className={`absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-sm border backdrop-blur-sm cursor-pointer transition-colors ${
+                      className={`absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-sm border cursor-pointer transition-colors ${
                         isSaved
                           ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[#1a0710]'
-                          : 'border-white/25 bg-black/45 text-white hover:border-[var(--accent-gold)] hover:text-[var(--accent-gold)]'
+                          : 'border-white/30 bg-black/60 text-white hover:border-[var(--accent-gold)] hover:text-[var(--accent-gold)]'
                       }`}
                     >
                       <Heart className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} aria-hidden="true" />
                     </button>
-                    {product.isCombo && (
-                      <div className="pointer-events-none absolute left-3 top-3 rounded-sm bg-[#16050c]/85 border border-[var(--accent-gold)]/50 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-[var(--accent-gold)]">
-                        COMBO PACK
-                      </div>
-                    )}
                   </div>
 
                   <div className="flex flex-1 flex-col p-5">
@@ -579,10 +563,9 @@ export function HomeView({
                         </span>
                         {isDukandar && (
                           <div className="text-[11px] tabular-nums text-[var(--ink-muted)]">
-                            <span className="line-through mr-1">
-                              {formatProductPriceDisplay(product)}
+                            <span className="font-semibold text-[var(--accent-gold)]">
+                              USP / {formatDukandarUnitShort(product)}
                             </span>
-                            <span className="font-semibold text-[var(--accent-gold)]">USP</span>
                           </div>
                         )}
                       </div>
@@ -599,9 +582,9 @@ export function HomeView({
                     <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-[var(--ink-secondary)]">
                       {product.description}
                     </p>
-                    {product.bundleItems && (
-                      <p className="mt-1.5 text-[11px] font-medium text-[var(--accent-gold)] line-clamp-2">
-                        Includes: {product.bundleItems}
+                    {isDukandar && product.dukandarFreeGift && (
+                      <p className="mt-1.5 rounded-sm border border-[var(--success-line)] bg-[var(--success-bg)] px-2 py-1 text-[11px] font-semibold text-[var(--success)]">
+                        Free: {product.dukandarFreeGift.qtyPerFullPack} × {product.dukandarFreeGift.name} on every 1 full {formatDukandarUnitWord(1, product)}
                       </p>
                     )}
 
@@ -637,46 +620,68 @@ export function HomeView({
                     <div className="mt-auto pt-5 space-y-2">
                       {product.stock > 0 ? (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => handleQuickAdd(product, 1)}
-                            className={`w-full inline-flex items-center justify-center gap-2 rounded-sm px-4 py-2.5 text-xs font-semibold tracking-wide cursor-pointer transition-colors whitespace-nowrap ${
-                              addedId === `${product.id}-1`
-                                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                                : 'outline-button'
-                            }`}
-                          >
-                            {addedId === `${product.id}-1` ? (
+                          {(() => {
+                            const dukanCfg = isDukandar ? getDukandarPackConfig(product) : null;
+                            const quickQtys = isDukandar
+                              ? getDukandarQuickQuantities(product)
+                              : BULK_SHORTCUTS;
+                            const defaultAddQty = isDukandar ? 1 : 1;
+                            const unitShort = dukanCfg
+                              ? dukanCfg.unit === 'dozen'
+                                ? 'doz'
+                                : `pk (${dukanCfg.packSize})`
+                              : '';
+                            return (
                               <>
-                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>{t.catalog.added}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickAdd(product, defaultAddQty)}
+                                  className={`w-full inline-flex items-center justify-center gap-2 rounded-sm px-4 py-2.5 text-xs font-semibold tracking-wide cursor-pointer transition-colors whitespace-nowrap ${
+                                    addedId === `${product.id}-${defaultAddQty}`
+                                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                                      : 'outline-button'
+                                  }`}
+                                >
+                                  {addedId === `${product.id}-${defaultAddQty}` ? (
+                                    <>
+                                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                      <span>{t.catalog.added}</span>
+                                    </>
+                                  ) : (
+                                    <span>
+                                      {isDukandar
+                                        ? `${t.catalog.addToBag} · 1 ${unitShort} · ${formatINR(
+                                            getDukandarPrice(chosenPrice, product)
+                                          )}`
+                                        : hasVariants
+                                        ? `${t.catalog.addToBag} · ${formatINR(chosenPrice)}`
+                                        : t.catalog.addToBag}
+                                    </span>
+                                  )}
+                                </button>
+                                <div className="grid grid-cols-3 gap-1.5">
+                                  {quickQtys.map((qty) => (
+                                    <button
+                                      key={qty}
+                                      type="button"
+                                      onClick={() => handleQuickAdd(product, qty)}
+                                      className={`rounded-sm border px-2 py-1.5 text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
+                                        addedId === `${product.id}-${qty}`
+                                          ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                                          : 'border-[var(--line)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--ink-primary)]'
+                                      }`}
+                                    >
+                                      {addedId === `${product.id}-${qty}`
+                                        ? 'Added'
+                                        : isDukandar
+                                        ? `+${qty} ${dukanCfg?.unit === 'dozen' ? 'doz' : 'pk'}`
+                                        : `+${qty}`}
+                                    </button>
+                                  ))}
+                                </div>
                               </>
-                            ) : (
-                              <span>
-                                {hasVariants || isDukandar
-                                  ? `${t.catalog.addToBag} · ${formatINR(
-                                      isDukandar ? getDukandarPrice(chosenPrice, product) : chosenPrice
-                                    )}${isDukandar ? ' USP' : ''}`
-                                  : t.catalog.addToBag}
-                              </span>
-                            )}
-                          </button>
-                          <div className="grid grid-cols-3 gap-1.5">
-                            {BULK_SHORTCUTS.map((qty) => (
-                              <button
-                                key={qty}
-                                type="button"
-                                onClick={() => handleQuickAdd(product, qty)}
-                                className={`rounded-sm border px-2 py-1.5 text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
-                                  addedId === `${product.id}-${qty}`
-                                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
-                                    : 'border-[var(--line)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--ink-primary)]'
-                                }`}
-                              >
-                                {addedId === `${product.id}-${qty}` ? `Added` : `+${qty}`}
-                              </button>
-                            ))}
-                          </div>
+                            );
+                          })()}
                         </>
                       ) : (
                         <button
@@ -795,6 +800,8 @@ export function HomeView({
                         <img
                           src={rev.photo}
                           alt={`Customer review photo by ${rev.userName}`}
+                          loading="lazy"
+                          decoding="async"
                           className="mt-2 h-24 w-24 rounded-sm border border-[var(--line)] object-cover"
                         />
                       )}
@@ -865,6 +872,8 @@ export function HomeView({
               <img
                 src={tile.img}
                 alt={tile.alt}
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
               />

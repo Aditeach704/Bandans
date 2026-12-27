@@ -749,7 +749,7 @@ export function UserDashboardView({
             <div className="surface-card rounded-sm p-12 text-center space-y-4">
               <h2 className="font-display text-3xl text-[var(--ink-primary)]">No favorites found</h2>
               <p className="text-sm text-[var(--ink-secondary)]">
-                Tap the heart icon on any agarbatti, dhoop, or combo pack to keep it here for quick
+                Tap the heart icon on any agarbatti, dhoop, or puja item to keep it here for quick
                 reordering.
               </p>
               <button

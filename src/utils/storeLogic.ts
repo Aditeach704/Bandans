@@ -153,13 +153,46 @@ export function clampTip(value: unknown): number {
   return Math.min(MAX_TIP_AMOUNT, n);
 }
 
+export interface DukandarPackConfig {
+  packSize: number;
+  unit: 'dozen' | 'pack';
+  allowHalf: boolean;
+  minQty: number;
+  stepQty: number;
+}
+
+export function getDukandarPackConfig(product?: Product): DukandarPackConfig {
+  if (!product || product.isCombo) {
+    return { packSize: 1, unit: 'pack', allowHalf: false, minQty: 1, stepQty: 1 };
+  }
+  const packSize =
+    product.dukandarPackSize && product.dukandarPackSize > 0
+      ? Math.round(product.dukandarPackSize)
+      : 12;
+  const unit: 'dozen' | 'pack' = product.dukandarUnit || (packSize === 12 ? 'dozen' : 'pack');
+  const allowHalf = product.dukandarAllowHalf === true && packSize >= 2 && packSize % 2 === 0;
+  return {
+    packSize,
+    unit,
+    allowHalf,
+    minQty: allowHalf ? 0.5 : 1,
+    stepQty: allowHalf ? 0.5 : 1,
+  };
+}
+
 /**
- * Wholesale / shopkeeper USP price for Dukandar accounts.
- * Uses explicit product.usp for single-price products when present, otherwise 15% off MRP.
+ * Wholesale / shopkeeper USP price per dozen (12 pcs) or per pack (e.g. 4 pcs for Fantacy).
+ * Uses explicit product.uspOptions[mrp] for multi-variant products, product.usp for single-price products,
+ * or falls back to 15% off MRP per pack.
  */
 export function getDukandarPrice(mrp: number, product?: Product): number {
   const safeMrp = Math.max(0, Number(mrp) || 0);
   if (safeMrp === 0) return 0;
+  const variantKey = String(safeMrp);
+  if (product?.uspOptions && product.uspOptions[variantKey] !== undefined) {
+    const val = Number(product.uspOptions[variantKey]);
+    if (Number.isFinite(val) && val > 0) return Math.round(val * 100) / 100;
+  }
   const hasMultipleOptions =
     Array.isArray(product?.priceOptions) && product!.priceOptions!.length > 1;
   if (
@@ -168,9 +201,48 @@ export function getDukandarPrice(mrp: number, product?: Product): number {
     Number.isFinite(Number(product.usp)) &&
     Number(product.usp) > 0
   ) {
-    return Math.min(safeMrp, Number(product.usp));
+    return Math.round(Number(product.usp) * 100) / 100;
   }
-  return Math.max(1, Math.round(safeMrp * 0.85));
+  const cfg = getDukandarPackConfig(product);
+  return Math.max(1, Math.round(safeMrp * cfg.packSize * 0.85));
+}
+
+export function getDukandarQuickQuantities(product?: Product): number[] {
+  const cfg = getDukandarPackConfig(product);
+  if (cfg.unit === 'dozen' && cfg.allowHalf) return [0.5, 1, 2];
+  if (cfg.packSize === 4) return [1, 2, 5];
+  return [1, 2, 3];
+}
+
+export function formatDukandarUnitWord(qty: number, product?: Product): string {
+  const cfg = getDukandarPackConfig(product);
+  if (cfg.unit === 'dozen') return 'dozen';
+  return qty === 1 ? 'pack' : 'packs';
+}
+
+export function formatDukandarQuantity(qty: number, product?: Product): string {
+  const cfg = getDukandarPackConfig(product);
+  const cleanQty = Math.round(qty * 2) / 2;
+  const pcs = Math.round(cleanQty * cfg.packSize);
+  const word = formatDukandarUnitWord(cleanQty, product);
+  if (product?.isCombo) return `${cleanQty} combo`;
+  return `${cleanQty} ${word} (${pcs} pcs)`;
+}
+
+export function formatDukandarUnitShort(product?: Product): string {
+  const cfg = getDukandarPackConfig(product);
+  if (product?.isCombo) return 'combo';
+  if (cfg.unit === 'dozen') return 'dozen (12 pcs)';
+  return `pack (${cfg.packSize} pcs)`;
+}
+
+export function getDukandarGiftCount(product: Product | undefined, quantity: number): number {
+  const rule = product?.dukandarFreeGift;
+  if (!rule || rule.qtyPerFullPack <= 0) return 0;
+  const minFullPacks = Math.max(1, Math.floor(rule.minPacks || 1));
+  const fullPacks = Math.floor(Number(quantity) + 1e-9);
+  if (fullPacks < minFullPacks) return 0;
+  return fullPacks * rule.qtyPerFullPack;
 }
 
 export function formatProductPriceDisplay(product: Product, role?: UserRole): string {
@@ -253,6 +325,32 @@ export function clampQuantity(value: number): number {
   return Math.min(MAX_QTY_PER_ITEM, n);
 }
 
+export function clampQuantityForProduct(
+  value: number,
+  product?: Product,
+  role?: UserRole
+): number {
+  if (!isDukandarRole(role)) return clampQuantity(value);
+  const cfg = getDukandarPackConfig(product);
+  const raw = Number(value);
+  if (!Number.isFinite(raw) || raw < cfg.minQty) return cfg.minQty;
+  const snapped = cfg.allowHalf ? Math.round(raw * 2) / 2 : Math.floor(raw);
+  return Math.min(MAX_QTY_PER_ITEM, Math.max(cfg.minQty, snapped));
+}
+
+export function normalizeCartForRole(
+  cart: CartItem[],
+  products: Product[],
+  role?: UserRole
+): CartItem[] {
+  const map = new Map(products.map((p) => [p.id, p]));
+  return cart.map((item) => {
+    const product = map.get(item.productId);
+    const nextQty = clampQuantityForProduct(item.quantity, product, role);
+    return nextQty === item.quantity ? item : { ...item, quantity: nextQty };
+  });
+}
+
 export function filterProducts(
   products: Product[],
   category: ProductCategory | 'all',
@@ -272,21 +370,26 @@ export function upsertCartItem(
   cart: CartItem[],
   productId: string,
   delta: number,
-  unitPrice?: number
+  unitPrice?: number,
+  product?: Product,
+  role?: UserRole
 ): CartItem[] {
   const key = makeCartLineKey(productId, unitPrice);
   const existing = cart.find((item) => makeCartLineKey(item.productId, item.unitPrice) === key);
   if (!existing) {
     if (delta <= 0) return cart;
-    return [...cart, { productId, unitPrice, quantity: clampQuantity(delta) }];
+    return [
+      ...cart,
+      { productId, unitPrice, quantity: clampQuantityForProduct(delta, product, role) },
+    ];
   }
-  const nextQty = existing.quantity + delta;
+  const nextQty = Math.round((existing.quantity + delta) * 100) / 100;
   if (nextQty <= 0) {
     return cart.filter((item) => makeCartLineKey(item.productId, item.unitPrice) !== key);
   }
   return cart.map((item) =>
     makeCartLineKey(item.productId, item.unitPrice) === key
-      ? { ...item, quantity: clampQuantity(nextQty) }
+      ? { ...item, quantity: clampQuantityForProduct(nextQty, product, role) }
       : item
   );
 }
@@ -295,13 +398,15 @@ export function setCartItemQuantity(
   cart: CartItem[],
   productId: string,
   quantity: number,
-  unitPrice?: number
+  unitPrice?: number,
+  product?: Product,
+  role?: UserRole
 ): CartItem[] {
   const key = makeCartLineKey(productId, unitPrice);
   if (quantity <= 0) {
     return cart.filter((item) => makeCartLineKey(item.productId, item.unitPrice) !== key);
   }
-  const clamped = clampQuantity(quantity);
+  const clamped = clampQuantityForProduct(quantity, product, role);
   const exists = cart.some((item) => makeCartLineKey(item.productId, item.unitPrice) === key);
   if (!exists) {
     return [...cart, { productId, unitPrice, quantity: clamped }];
@@ -323,6 +428,8 @@ export function hydrateCart(
   const map = new Map(safeProducts.map((p) => [p.id, p]));
   const useUsp = isDukandarRole(role);
   const lines: HydratedCartLine[] = [];
+  const giftLines: HydratedCartLine[] = [];
+
   for (const item of safeCart) {
     const product = map.get(item.productId);
     if (!product) continue;
@@ -331,26 +438,64 @@ export function hydrateCart(
       item.unitPrice !== undefined && allowed.includes(Number(item.unitPrice))
         ? Number(item.unitPrice)
         : allowed[0];
-    const quantity = clampQuantity(item.quantity);
+    const quantity = clampQuantityForProduct(item.quantity, product, role);
+    const cfg = getDukandarPackConfig(product);
     const unitPrice = useUsp ? getDukandarPrice(baseUnitPrice, product) : baseUnitPrice;
-    const rawLineTotal = Math.round(baseUnitPrice * quantity * 100) / 100;
+    const rawLineTotal = useUsp
+      ? Math.round(baseUnitPrice * cfg.packSize * quantity * 100) / 100
+      : Math.round(baseUnitPrice * quantity * 100) / 100;
     const lineTotal = Math.round(unitPrice * quantity * 100) / 100;
     const savings = Math.max(0, Math.round((rawLineTotal - lineTotal) * 100) / 100);
+    const compareBase = useUsp ? baseUnitPrice * cfg.packSize : baseUnitPrice;
     const discountPercent =
-      baseUnitPrice > 0 ? Math.round(((baseUnitPrice - unitPrice) / baseUnitPrice) * 100) : 0;
+      compareBase > 0 ? Math.max(0, Math.round(((compareBase - unitPrice) / compareBase) * 100)) : 0;
+    const pieceCount = useUsp ? Math.round(quantity * cfg.packSize) : quantity;
+    const unitLabel = useUsp ? formatDukandarQuantity(quantity, product) : `${quantity} pc`;
+    const giftQty = useUsp ? getDukandarGiftCount(product, quantity) : 0;
+    const giftNote =
+      giftQty > 0 && product.dukandarFreeGift
+        ? `Free gift: ${giftQty} × ${product.dukandarFreeGift.name}`
+        : undefined;
+
     lines.push({
       lineKey: makeCartLineKey(product.id, item.unitPrice ?? baseUnitPrice),
       product,
-      baseUnitPrice,
+      variantPrice: baseUnitPrice,
+      baseUnitPrice: useUsp ? baseUnitPrice * cfg.packSize : baseUnitPrice,
       unitPrice,
       discountPercent,
       quantity,
       rawLineTotal,
       savings,
       lineTotal,
+      unitLabel,
+      pieceCount,
+      giftNote,
     });
+
+    if (giftQty > 0 && product.dukandarFreeGift) {
+      const giftProduct = map.get(product.dukandarFreeGift.productId) || product;
+      giftLines.push({
+        lineKey: `gift::${product.id}::${product.dukandarFreeGift.productId}`,
+        product: {
+          ...giftProduct,
+          name: `${product.dukandarFreeGift.name} (FREE Offer)`,
+        },
+        baseUnitPrice: 0,
+        unitPrice: 0,
+        discountPercent: 100,
+        quantity: giftQty,
+        rawLineTotal: 0,
+        savings: 0,
+        lineTotal: 0,
+        unitLabel: `${giftQty} packet${giftQty === 1 ? '' : 's'} FREE`,
+        pieceCount: giftQty,
+        isFreeGift: true,
+        giftNote: `Free with ${Math.floor(quantity + 1e-9)} dozen ${product.name}`,
+      });
+    }
   }
-  return lines;
+  return [...lines, ...giftLines];
 }
 
 export function calculateTotals(
@@ -397,7 +542,11 @@ export function calculateTotals(
 }
 
 export function getCartCount(cart: CartItem[]): number {
-  return cart.reduce((sum, item) => sum + clampQuantity(item.quantity), 0);
+  const total = cart.reduce((sum, item) => {
+    const q = Number(item.quantity);
+    return sum + (Number.isFinite(q) && q > 0 ? q : 0);
+  }, 0);
+  return Math.round(total * 2) / 2;
 }
 
 export function validateDeliveryDetails(details: DeliveryDetails): {

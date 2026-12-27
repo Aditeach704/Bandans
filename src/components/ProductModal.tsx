@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, Camera, CheckCircle2, Clock, Heart, Minus, Package, Plus, Star, Trash2, Upload, X } from 'lucide-react';
+import { Bell, Camera, CheckCircle2, Clock, Heart, Minus, Plus, Star, Trash2, Upload, X } from 'lucide-react';
 import type { LanguageCode, Product, Review, UserProfile } from '../types';
 import {
   BULK_SHORTCUTS,
   calculateLinePricing,
   DELIVERY_PROMISE,
+  formatDukandarQuantity,
+  formatDukandarUnitShort,
   formatINR,
   formatProductPriceDisplay,
   getAllowedPrices,
   getCategoryLabel,
+  getDukandarGiftCount,
+  getDukandarPackConfig,
   getDukandarPrice,
+  getDukandarQuickQuantities,
   getRelatedProducts,
   isDukandarRole,
   MAX_QTY_PER_ITEM,
@@ -101,7 +106,14 @@ export function ProductModal({
   const priceOptions = getAllowedPrices(product);
   const basePrice = priceOptions.includes(selectedPrice) ? selectedPrice : priceOptions[0];
   const effectiveUnitPrice = isDukandar ? getDukandarPrice(basePrice, product) : basePrice;
-  const pricing = calculateLinePricing(effectiveUnitPrice, quantity);
+  const retailPricing = calculateLinePricing(effectiveUnitPrice, quantity);
+  const pricing = isDukandar
+    ? {
+        ...retailPricing,
+        unitPrice: effectiveUnitPrice,
+        lineTotal: Math.round(effectiveUnitPrice * quantity * 100) / 100,
+      }
+    : retailPricing;
   const productReviews = reviews.filter((r) => r.productId === product.id);
   const avgRating =
     productReviews.length > 0
@@ -228,16 +240,13 @@ export function ProductModal({
                 {formatINR(pricing.unitPrice)}
               </span>
               {isDukandar && (
-                <>
-                  <span className="text-sm line-through text-[var(--ink-muted)]">
-                    MRP {formatINR(basePrice)}
-                  </span>
-                  <span className="text-xs font-semibold text-[var(--accent-gold)]">
-                    Dukan USP
-                  </span>
-                </>
+                <span className="text-xs font-semibold text-[var(--accent-gold)]">
+                  Dukan USP
+                </span>
               )}
-              <span className="text-xs text-[var(--ink-muted)]">/ {product.isCombo ? 'combo' : 'pc'}</span>
+              <span className="text-xs text-[var(--ink-muted)]">
+                / {isDukandar ? formatDukandarUnitShort(product) : 'pc'}
+              </span>
             </div>
 
             <div className="inline-flex items-center gap-2 text-xs text-[var(--success)] font-medium">
@@ -248,13 +257,15 @@ export function ProductModal({
             <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
               {product.description}
             </p>
-
-            {product.bundleItems && (
-              <div className="rounded-sm border border-[var(--accent-gold)]/30 bg-[var(--accent-gold-bg)] p-3 text-xs text-[var(--ink-primary)] flex items-start gap-2">
-                <Package className="h-4 w-4 text-[var(--accent-gold)] shrink-0 mt-0.5" aria-hidden="true" />
+            {isDukandar && product.dukandarFreeGift && (
+              <div className="rounded-sm border border-[var(--success-line)] bg-[var(--success-bg)] p-3 text-xs text-[var(--success)] space-y-0.5">
+                <div className="font-semibold">
+                  Dukandar Offer: {product.dukandarFreeGift.qtyPerFullPack} FREE {product.dukandarFreeGift.name} per 1 full dozen
+                </div>
                 <div>
-                  <div className="font-semibold text-[var(--accent-gold)]">Included in this Combo Pack</div>
-                  <div className="mt-0.5 text-[var(--ink-secondary)]">{product.bundleItems}</div>
+                  {getDukandarGiftCount(product, quantity) > 0
+                    ? `Your order qualifies for ${getDukandarGiftCount(product, quantity)} FREE ${product.dukandarFreeGift.name} (added automatically at ₹0).`
+                    : 'Offer applies only on full 1 dozen+ (half dozen does not include the free gift).'}
                 </div>
               </div>
             )}
@@ -285,10 +296,24 @@ export function ProductModal({
             )}
 
             {product.stock > 0 ? (
+              (() => {
+                const dukanCfg = isDukandar ? getDukandarPackConfig(product) : null;
+                const step = dukanCfg ? dukanCfg.stepQty : 1;
+                const minQty = dukanCfg ? dukanCfg.minQty : 1;
+                const shortcuts = isDukandar
+                  ? getDukandarQuickQuantities(product)
+                  : BULK_SHORTCUTS;
+                return (
               <div className="space-y-3 pt-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[11px] font-medium text-[var(--ink-muted)]">Bulk qty:</span>
-                  {BULK_SHORTCUTS.map((qty) => (
+                  <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+                    {isDukandar
+                      ? dukanCfg?.unit === 'dozen'
+                        ? 'Select dozen:'
+                        : `Select pack (${dukanCfg?.packSize} pcs/pack):`
+                      : 'Bulk qty:'}
+                  </span>
+                  {shortcuts.map((qty) => (
                     <button
                       key={qty}
                       type="button"
@@ -299,39 +324,61 @@ export function ProductModal({
                           : 'border-[var(--line-strong)] text-[var(--ink-secondary)] hover:border-[var(--accent)]'
                       }`}
                     >
-                      {qty} pcs
+                      {isDukandar
+                        ? `${qty} ${dukanCfg?.unit === 'dozen' ? 'doz' : qty === 1 ? 'pack' : 'packs'}`
+                        : `${qty} pcs`}
                     </button>
                   ))}
                 </div>
                 <div className="space-y-3">
-                  <div className="inline-flex items-center rounded-sm border border-[var(--line-strong)]">
-                    <button
-                      type="button"
-                      aria-label="Decrease quantity"
-                      onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                      className="px-3 py-2 text-[var(--accent)] cursor-pointer"
-                    >
-                      <Minus className="h-3.5 w-3.5" />
-                    </button>
-                    <input
-                      type="number"
-                      min={1}
-                      max={MAX_QTY_PER_ITEM}
-                      value={quantity}
-                      onChange={(e) =>
-                        setQuantity(Math.min(MAX_QTY_PER_ITEM, Math.max(1, Number(e.target.value) || 1)))
-                      }
-                      aria-label="Quantity"
-                      className="w-14 bg-transparent text-center text-sm tabular-nums text-[var(--ink-primary)] focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      aria-label="Increase quantity"
-                      onClick={() => setQuantity((q) => Math.min(MAX_QTY_PER_ITEM, q + 1))}
-                      className="px-3 py-2 text-[var(--accent)] cursor-pointer"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="inline-flex items-center rounded-sm border border-[var(--line-strong)]">
+                      <button
+                        type="button"
+                        aria-label="Decrease quantity"
+                        onClick={() =>
+                          setQuantity((q) => Math.max(minQty, Math.round((q - step) * 2) / 2))
+                        }
+                        className="px-3 py-2 text-[var(--accent)] cursor-pointer"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                      <input
+                        type="number"
+                        min={minQty}
+                        step={step}
+                        max={MAX_QTY_PER_ITEM}
+                        value={quantity}
+                        onChange={(e) => {
+                          const raw = Number(e.target.value);
+                          const clean = Number.isFinite(raw) ? raw : minQty;
+                          const snapped =
+                            dukanCfg && dukanCfg.allowHalf
+                              ? Math.round(clean * 2) / 2
+                              : Math.floor(clean);
+                          setQuantity(Math.min(MAX_QTY_PER_ITEM, Math.max(minQty, snapped)));
+                        }}
+                        aria-label="Quantity"
+                        className="w-16 bg-transparent text-center text-sm tabular-nums text-[var(--ink-primary)] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        aria-label="Increase quantity"
+                        onClick={() =>
+                          setQuantity((q) =>
+                            Math.min(MAX_QTY_PER_ITEM, Math.round((q + step) * 2) / 2)
+                          )
+                        }
+                        className="px-3 py-2 text-[var(--accent)] cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    {isDukandar && (
+                      <span className="text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
+                        = {formatDukandarQuantity(quantity, product)}
+                      </span>
+                    )}
                   </div>
 
                   <div className={`grid gap-2.5 ${onBuyNow ? 'grid-cols-2' : 'grid-cols-1'}`}>
@@ -361,6 +408,8 @@ export function ProductModal({
                   </div>
                 </div>
               </div>
+                );
+              })()
             ) : (
               <div className="surface-subtle rounded-sm border border-[var(--line)] p-4 space-y-3">
                 <div className="flex items-center gap-2 text-xs font-semibold text-[var(--accent-gold)]">

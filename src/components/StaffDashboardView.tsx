@@ -1881,7 +1881,6 @@ export function StaffDashboardView({
                   { id: 'dhoop', label: 'Dhoop' },
                   { id: 'dhuno', label: 'Pink Pack' },
                   { id: 'puja', label: 'Puja' },
-                  { id: 'combo', label: 'Combos' },
                 ] as { id: 'all' | ProductCategory; label: string }[]
               ).map((c) => (
                 <button

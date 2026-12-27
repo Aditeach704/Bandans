@@ -177,6 +177,11 @@ interface ProductFormState {
   category: ProductCategory;
   price: string;
   priceOptionsText: string;
+  usp: string;
+  uspOptionsText: string;
+  dukandarPackSize: string;
+  dukandarUnit: 'dozen' | 'pack';
+  dukandarAllowHalf: boolean;
   pack: string;
   stock: string;
   description: string;
@@ -189,6 +194,11 @@ const BLANK_PRODUCT_FORM: ProductFormState = {
   category: 'agarbatti',
   price: '',
   priceOptionsText: '',
+  usp: '',
+  uspOptionsText: '',
+  dukandarPackSize: '12',
+  dukandarUnit: 'dozen',
+  dukandarAllowHalf: true,
   pack: 'Per piece',
   stock: '100',
   description: '',
@@ -539,6 +549,20 @@ export function AdminDashboardView({
       return;
     }
 
+    const uspNum = prodForm.usp.trim() ? Number(prodForm.usp) : undefined;
+    const parsedUspOptions: Record<string, number> = {};
+    for (const pair of prodForm.uspOptionsText.split(',')) {
+      const [k, v] = pair.split(':').map((s) => s.trim());
+      const kn = Number(k);
+      const vn = Number(v);
+      if (k && Number.isFinite(kn) && kn > 0 && Number.isFinite(vn) && vn > 0) {
+        parsedUspOptions[String(kn)] = vn;
+      }
+    }
+    const packSizeNum = Number(prodForm.dukandarPackSize);
+    const dukandarPackSize =
+      Number.isFinite(packSizeNum) && packSizeNum >= 1 ? Math.round(packSizeNum) : 12;
+
     setSavingProd(true);
     try {
       const saved = await saveProduct({
@@ -547,6 +571,11 @@ export function AdminDashboardView({
         category: prodForm.category,
         price,
         priceOptions: parsedOptions.length > 1 ? parsedOptions : undefined,
+        usp: uspNum !== undefined && Number.isFinite(uspNum) && uspNum > 0 ? uspNum : undefined,
+        uspOptions: Object.keys(parsedUspOptions).length > 0 ? parsedUspOptions : undefined,
+        dukandarPackSize,
+        dukandarUnit: prodForm.dukandarUnit,
+        dukandarAllowHalf: prodForm.dukandarAllowHalf,
         pack: prodForm.pack.trim() || 'Per piece',
         stock: Number.isFinite(stock) && stock >= 0 ? stock : 0,
         description: prodForm.description.trim(),
@@ -584,7 +613,7 @@ export function AdminDashboardView({
     try {
       const synced = await syncSeedProductsToFirestore();
       onProductsChange(synced);
-      onNotify(`Synced ${synced.length} products (incl. Puja Combo Packs) to Firebase.`);
+      onNotify(`Synced ${synced.length} products to Firebase.`);
       refreshDashboard(true);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not sync starter products.', true);
@@ -1962,7 +1991,7 @@ export function AdminDashboardView({
                 className="outline-button inline-flex items-center gap-2 rounded-sm px-4 py-2 text-xs font-medium cursor-pointer"
               >
                 <Upload className="h-3.5 w-3.5" />
-                <span>{syncingSeeds ? 'Syncing…' : 'Sync 12 Starter Products'}</span>
+                <span>{syncingSeeds ? 'Syncing…' : 'Sync 9 Starter Products'}</span>
               </button>
               <button
                 type="button"
@@ -1988,7 +2017,6 @@ export function AdminDashboardView({
                   { id: 'dhoop', label: 'Dhoop' },
                   { id: 'dhuno', label: 'Pink Pack' },
                   { id: 'puja', label: 'Puja' },
-                  { id: 'combo', label: 'Combos' },
                 ] as { id: 'all' | ProductCategory; label: string }[]
               ).map((c) => (
                 <button
@@ -2081,7 +2109,6 @@ export function AdminDashboardView({
                     <option value="dhoop">Dhoop</option>
                     <option value="dhuno">Pink Pack</option>
                     <option value="puja">Puja Essentials</option>
-                    <option value="combo">Combo Packs</option>
                   </select>
                 </div>
                 <div>
@@ -2150,18 +2177,86 @@ export function AdminDashboardView({
                     className="field-input rounded-sm px-3 py-2 text-sm"
                   />
                 </div>
-                <div className="sm:col-span-2 lg:col-span-4">
-                  <label htmlFor="adm-p-bundle" className="block text-xs text-[#decbc8] mb-1">
-                    Combo Bundle Contents (optional — shown on Combo Packs)
-                  </label>
-                  <input
-                    id="adm-p-bundle"
-                    type="text"
-                    value={prodForm.bundleItems}
-                    onChange={(e) => setProdForm((f) => ({ ...f, bundleItems: e.target.value }))}
-                    placeholder="e.g. White Pack + Red Pack + Pujaarchana"
-                    className="field-input rounded-sm px-3 py-2 text-sm"
-                  />
+                <div className="sm:col-span-2 lg:col-span-4 border-t border-[var(--line)] pt-3">
+                  <div className="text-xs font-semibold text-[#e6cb91] mb-2">
+                    Dukandar Wholesale (Hidden from public shoppers)
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                    <div>
+                      <label htmlFor="adm-p-usp" className="block text-xs text-[#decbc8] mb-1">
+                        USP per Dozen/Pack (₹)
+                      </label>
+                      <input
+                        id="adm-p-usp"
+                        type="number"
+                        min="0"
+                        value={prodForm.usp}
+                        onChange={(e) => setProdForm((f) => ({ ...f, usp: e.target.value }))}
+                        placeholder="e.g. 210"
+                        className="field-input rounded-sm px-3 py-2 text-sm tabular-nums"
+                      />
+                    </div>
+                    <div className="lg:col-span-2">
+                      <label htmlFor="adm-p-uspopts" className="block text-xs text-[#decbc8] mb-1">
+                        Variant USP Map (MRP:USP, optional)
+                      </label>
+                      <input
+                        id="adm-p-uspopts"
+                        type="text"
+                        value={prodForm.uspOptionsText}
+                        onChange={(e) =>
+                          setProdForm((f) => ({ ...f, uspOptionsText: e.target.value }))
+                        }
+                        placeholder="e.g. 10:100, 20:200, 30:300, 50:504"
+                        className="field-input rounded-sm px-3 py-2 text-sm tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="adm-p-packsz" className="block text-xs text-[#decbc8] mb-1">
+                        Unit &amp; Pcs/Pack
+                      </label>
+                      <div className="flex gap-1.5">
+                        <select
+                          id="adm-p-unit"
+                          aria-label="Dukandar unit"
+                          value={prodForm.dukandarUnit}
+                          onChange={(e) => {
+                            const unit = e.target.value as 'dozen' | 'pack';
+                            setProdForm((f) => ({
+                              ...f,
+                              dukandarUnit: unit,
+                              dukandarPackSize: unit === 'dozen' ? '12' : f.dukandarPackSize || '4',
+                            }));
+                          }}
+                          className="field-input rounded-sm px-2 py-2 text-xs"
+                        >
+                          <option value="dozen">Dozen</option>
+                          <option value="pack">Pack</option>
+                        </select>
+                        <input
+                          id="adm-p-packsz"
+                          type="number"
+                          min="1"
+                          value={prodForm.dukandarPackSize}
+                          onChange={(e) =>
+                            setProdForm((f) => ({ ...f, dukandarPackSize: e.target.value }))
+                          }
+                          className="field-input w-16 rounded-sm px-2 py-2 text-sm tabular-nums"
+                        />
+                      </div>
+                    </div>
+                    <label className="flex items-center gap-2 text-xs text-[#decbc8] pt-5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={prodForm.dukandarAllowHalf}
+                        onChange={(e) =>
+                          setProdForm((f) => ({ ...f, dukandarAllowHalf: e.target.checked }))
+                        }
+                        className="accent-[var(--accent-gold)]"
+                      />
+                      <span>Allow half (0.5)</span>
+                    </label>
+                  </div>
                 </div>
               </div>
               <div className="flex justify-end gap-3">
@@ -2299,6 +2394,16 @@ export function AdminDashboardView({
                               category: product.category,
                               price: String(product.price),
                               priceOptionsText: product.priceOptions?.join(', ') || '',
+                              usp: product.usp !== undefined ? String(product.usp) : '',
+                              uspOptionsText: product.uspOptions
+                                ? Object.entries(product.uspOptions)
+                                    .sort((a, b) => Number(a[0]) - Number(b[0]))
+                                    .map(([k, v]) => `${k}:${v}`)
+                                    .join(', ')
+                                : '',
+                              dukandarPackSize: String(product.dukandarPackSize ?? 12),
+                              dukandarUnit: product.dukandarUnit ?? 'dozen',
+                              dukandarAllowHalf: product.dukandarAllowHalf ?? true,
                               pack: product.pack,
                               stock: String(product.stock),
                               description: product.description,

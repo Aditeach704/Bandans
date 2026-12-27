@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Product } from '../types';
 import { getCategoryLabel, getProductPalette } from '../utils/storeLogic';
 
@@ -137,6 +137,9 @@ function MotifGlyph({
 
 export function ProductArtwork({ product, className = '', compact = false }: ProductArtworkProps) {
   const [imgError, setImgError] = useState(false);
+  useEffect(() => {
+    setImgError(false);
+  }, [product.image]);
   const palette = getProductPalette(product.id, product.category);
   const showPhoto = Boolean(product.image) && !imgError;
 
@@ -150,6 +153,8 @@ export function ProductArtwork({ product, className = '', compact = false }: Pro
         <img
           src={product.image}
           alt={`${product.name} — ${getCategoryLabel(product.category)}`}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
           className="h-full w-full object-contain rounded-[2px] transition-transform duration-300 ease-out group-hover:scale-[1.03]"

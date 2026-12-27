@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { SEED_PRODUCTS } from './data/seedCatalog';
 import type {
   AppView,
   CartItem,
@@ -26,19 +27,42 @@ import {
   openSafeEventSource,
   updateMyWishlist,
 } from './utils/api';
-import { getCartCount, hydrateCart, setCartItemQuantity, upsertCartItem } from './utils/storeLogic';
+import {
+  formatDukandarQuantity,
+  getCartCount,
+  hydrateCart,
+  isDukandarRole,
+  normalizeCartForRole,
+  setCartItemQuantity,
+  upsertCartItem,
+} from './utils/storeLogic';
 import { Header } from './components/Header';
 import { Footer } from './components/Footer';
 import { HomeView } from './components/HomeView';
 import { ProductModal } from './components/ProductModal';
 import { CartDrawer } from './components/CartDrawer';
 import { InvoiceModal } from './components/InvoiceModal';
-import { FaqView, StoryView } from './components/StoryFaqView';
-import { TrackOrderView } from './components/TrackOrderView';
-import { AuthView } from './components/AuthView';
-import { UserDashboardView } from './components/UserDashboardView';
-import { StaffDashboardView } from './components/StaffDashboardView';
-import { AdminDashboardView } from './components/AdminDashboardView';
+const StoryView = lazy(() =>
+  import('./components/StoryFaqView').then((m) => ({ default: m.StoryView }))
+);
+const FaqView = lazy(() =>
+  import('./components/StoryFaqView').then((m) => ({ default: m.FaqView }))
+);
+const TrackOrderView = lazy(() =>
+  import('./components/TrackOrderView').then((m) => ({ default: m.TrackOrderView }))
+);
+const AuthView = lazy(() =>
+  import('./components/AuthView').then((m) => ({ default: m.AuthView }))
+);
+const UserDashboardView = lazy(() =>
+  import('./components/UserDashboardView').then((m) => ({ default: m.UserDashboardView }))
+);
+const StaffDashboardView = lazy(() =>
+  import('./components/StaffDashboardView').then((m) => ({ default: m.StaffDashboardView }))
+);
+const AdminDashboardView = lazy(() =>
+  import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
+);
 import { OfflineIndicator } from './components/InstallAppControls';
 
 const CART_STORAGE_KEY = 'bandana_cart_v1';
@@ -119,9 +143,9 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const [lang, setLang] = useState<LanguageCode>(readInitialLang);
-  const [products, setProducts] = useState<Product[]>([]);
+  const [products, setProducts] = useState<Product[]>(() => SEED_PRODUCTS.map((p) => ({ ...p })));
   const [reviews, setReviews] = useState<Review[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [cart, setCart] = useState<CartItem[]>(readInitialCart);
   const [cartOpen, setCartOpen] = useState(false);
@@ -135,13 +159,33 @@ export default function App() {
   const [festivalBanner, setFestivalBanner] = useState<FestivalBanner>(DEFAULT_FESTIVAL_BANNER);
   const [customerNotifications, setCustomerNotifications] = useState<CustomerNotification[]>([]);
   const [toast, setToast] = useState<{ message: string; isError?: boolean } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const showToast = (message: string, isError = false) => {
     setToast({ message, isError });
-    window.setTimeout(() => {
-      setToast((curr) => (curr?.message === message ? null : curr));
-    }, 3200);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3000);
   };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!cartOpen && !selectedProduct && !invoiceOrder) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [cartOpen, selectedProduct, invoiceOrder]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -170,24 +214,28 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      fetchProducts(),
-      fetchMe(),
-      fetchReviews().catch(() => [] as Review[]),
-      fetchCoupons().catch(() => [] as Coupon[]),
-      fetchFestivalBanner().catch(() => DEFAULT_FESTIVAL_BANNER),
-    ])
-      .then(([list, me, revList, couponList, bannerData]) => {
+    fetchProducts()
+      .then((list) => {
         if (!active) return;
-        setProducts(Array.isArray(list) ? list : []);
+        if (Array.isArray(list) && list.length > 0) {
+          setProducts(list);
+        }
+        setLoadError('');
+      })
+      .catch(() => {
+        // Keep starter catalog displayed immediately if Firestore is unreachable.
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    fetchMe()
+      .then((me) => {
+        if (!active) return;
         setCurrentUser(me);
         if (me?.wishlist && Array.isArray(me.wishlist)) {
           setWishlist((prev) => Array.from(new Set([...me.wishlist!, ...prev])));
         }
-        setReviews(Array.isArray(revList) ? revList : []);
-        setCoupons(Array.isArray(couponList) ? couponList : []);
-        setFestivalBanner(bannerData);
-        setLoadError('');
         const route = resolveRouteFromPath(window.location.pathname);
         if (route.lockedRole === 'admin' && me?.role === 'admin') {
           setView('admin');
@@ -197,16 +245,27 @@ export default function App() {
           setLockedAuthRole(undefined);
         }
       })
-      .catch((err) => {
-        if (!active) return;
-        setLoadError(err instanceof Error ? err.message : 'Unable to load the product catalogue.');
-      })
       .finally(() => {
-        if (active) {
-          setLoading(false);
-          setAuthChecked(true);
-        }
+        if (active) setAuthChecked(true);
       });
+
+    fetchReviews()
+      .then((revList) => {
+        if (active && Array.isArray(revList)) setReviews(revList);
+      })
+      .catch(() => {});
+
+    fetchCoupons()
+      .then((couponList) => {
+        if (active && Array.isArray(couponList)) setCoupons(couponList);
+      })
+      .catch(() => {});
+
+    fetchFestivalBanner()
+      .then((bannerData) => {
+        if (active && bannerData) setFestivalBanner(bannerData);
+      })
+      .catch(() => {});
     const onPopState = () => {
       const route = resolveRouteFromPath(window.location.pathname);
       setView(route.view);
@@ -314,6 +373,15 @@ export default function App() {
     () => hydrateCart(cart, products, currentUser?.role),
     [cart, products, currentUser?.role]
   );
+
+  useEffect(() => {
+    if (products.length === 0) return;
+    setCart((prev) => {
+      const next = normalizeCartForRole(prev, products, currentUser?.role);
+      const changed = next.some((item, idx) => item.quantity !== prev[idx]?.quantity);
+      return changed ? next : prev;
+    });
+  }, [currentUser?.role, products]);
   const cartCount = useMemo(() => getCartCount(cart), [cart]);
 
   const toggleTheme = () => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
@@ -392,14 +460,19 @@ export default function App() {
   };
 
   const handleAddToCart = (product: Product, quantity = 1, unitPrice?: number) => {
-    setCart((prev) => upsertCartItem(prev, product.id, quantity, unitPrice));
-    const suffix = unitPrice !== undefined ? ` (₹${unitPrice})` : '';
-    const qtyText = quantity > 1 ? ` × ${quantity}` : '';
+    setCart((prev) => upsertCartItem(prev, product.id, quantity, unitPrice, product, currentUser?.role));
+    const isDukan = isDukandarRole(currentUser?.role);
+    const suffix = unitPrice !== undefined && !isDukan ? ` (₹${unitPrice})` : '';
+    const qtyText = isDukan
+      ? ` — ${formatDukandarQuantity(quantity, product)}`
+      : quantity > 1
+      ? ` × ${quantity}`
+      : '';
     showToast(`Added ${product.name}${qtyText}${suffix} to your bag.`);
   };
 
   const handleBuyNow = (product: Product, quantity = 1, unitPrice?: number) => {
-    setCart((prev) => upsertCartItem(prev, product.id, quantity, unitPrice));
+    setCart((prev) => upsertCartItem(prev, product.id, quantity, unitPrice, product, currentUser?.role));
     setCartInitialStep('checkout');
     setCartOpen(true);
   };
@@ -410,13 +483,18 @@ export default function App() {
     setCart((prev) => {
       let next = prev;
       for (const item of order.items) {
+        if (item.isFreeGift || item.productId.startsWith('gift::')) continue;
         const [rawId, priceSuffix] = item.productId.split('::');
         const prod = productMap.get(rawId);
         if (!prod) continue;
-        const unitPrice = priceSuffix
+        const rawVariant = priceSuffix
           ? Number(priceSuffix)
           : item.baseUnitPrice ?? item.unitPrice ?? prod.price;
-        next = upsertCartItem(next, prod.id, item.quantity, unitPrice);
+        const allowed = Array.isArray(prod.priceOptions) && prod.priceOptions.length > 0
+          ? prod.priceOptions
+          : [prod.price];
+        const unitPrice = allowed.includes(rawVariant) ? rawVariant : allowed[0];
+        next = upsertCartItem(next, prod.id, item.quantity, unitPrice, prod, currentUser?.role);
         addedCount += item.quantity;
       }
       return next;
@@ -431,7 +509,8 @@ export default function App() {
   };
 
   const handleUpdateQty = (productId: string, quantity: number, unitPrice?: number) => {
-    setCart((prev) => setCartItemQuantity(prev, productId, quantity, unitPrice));
+    const product = products.find((p) => p.id === productId);
+    setCart((prev) => setCartItemQuantity(prev, productId, quantity, unitPrice, product, currentUser?.role));
   };
 
   const handleClearCart = () => setCart([]);
@@ -497,13 +576,14 @@ export default function App() {
     </div>
   ) : null;
 
-  // Brief boot check so returning logged-in users don't see a flash of the login gate
-  if (!authChecked) {
+  // Only wait for auth check on dedicated /staff-login or /admin-login routes;
+  // render the storefront immediately with all 12 products.
+  if (!authChecked && view === 'auth' && lockedAuthRole) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] text-[var(--ink-primary)]">
         <div className="text-center space-y-2">
           <div className="font-display text-3xl font-semibold tracking-tight">Bandana's®</div>
-          <p className="text-xs text-[var(--ink-muted)]">Loading storefront…</p>
+          <p className="text-xs text-[var(--ink-muted)]">Checking session…</p>
         </div>
       </div>
     );
@@ -513,23 +593,31 @@ export default function App() {
   if (view === 'auth' && lockedAuthRole) {
     return (
       <div className="min-h-screen bg-[var(--bg-page)] text-[var(--ink-primary)]">
-        <AuthView
-          key={lockedAuthRole}
-          standalone
-          initialRole={lockedAuthRole}
-          lockedRole={lockedAuthRole}
-          lang={lang}
-          theme={theme}
-          onChangeLang={setLang}
-          onToggleTheme={toggleTheme}
-          onBackHome={() => {
-            setLockedAuthRole(undefined);
-            setView('home');
-            pushPath('/');
-          }}
-          onAuthenticated={handleAuthenticated}
-          onNotify={showToast}
-        />
+        <Suspense
+          fallback={
+            <div className="flex min-h-screen items-center justify-center text-xs text-[var(--ink-muted)]">
+              Loading sign-in…
+            </div>
+          }
+        >
+          <AuthView
+            key={lockedAuthRole}
+            standalone
+            initialRole={lockedAuthRole}
+            lockedRole={lockedAuthRole}
+            lang={lang}
+            theme={theme}
+            onChangeLang={setLang}
+            onToggleTheme={toggleTheme}
+            onBackHome={() => {
+              setLockedAuthRole(undefined);
+              setView('home');
+              pushPath('/');
+            }}
+            onAuthenticated={handleAuthenticated}
+            onNotify={showToast}
+          />
+        </Suspense>
         {toastNode}
       </div>
     );
@@ -574,79 +662,87 @@ export default function App() {
               onNotify={showToast}
             />
           )}
-          {view === 'story' && <StoryView onExplore={() => handleNavigate('home')} />}
-          {view === 'track' && (
-            <TrackOrderView
-              initialOrderId={trackedOrderId}
-              currentUser={currentUser}
-              onOpenInvoice={setInvoiceOrder}
-              onNotify={showToast}
-            />
-          )}
-          {view === 'faq' && (
-            <FaqView
-              onTrackOrder={() => handleNavigate('track')}
-              onOpenManage={handleOpenAdmin}
-            />
-          )}
-          {view === 'auth' && (
-            <AuthView
-              key={authInitialRole}
-              initialRole={authInitialRole}
-              lang={lang}
-              theme={theme}
-              onChangeLang={setLang}
-              onToggleTheme={toggleTheme}
-              onAuthenticated={handleAuthenticated}
-              onNotify={showToast}
-            />
-          )}
-          {view === 'account' && currentUser && (
-            <UserDashboardView
-              user={currentUser}
-              products={products}
-              wishlist={wishlist}
-              notifications={customerNotifications}
-              onMarkNotificationsRead={handleMarkCustomerAlertsRead}
-              onToggleWishlist={handleToggleWishlist}
-              onSelectProduct={handleSelectProduct}
-              onAddToCart={handleAddToCart}
-              onReorderOrder={handleReorderOrder}
-              onOpenInvoice={setInvoiceOrder}
-              onUserUpdated={setCurrentUser}
-              onLogout={handleLogout}
-              onExplore={() => handleNavigate('home')}
-              onTrackOrder={handleTrackOrder}
-              onNotify={showToast}
-            />
-          )}
-          {view === 'staff' &&
-            currentUser &&
-            (currentUser.role === 'staff' || currentUser.role === 'admin') && (
-              <StaffDashboardView
+          <Suspense
+            fallback={
+              <div className="mx-auto max-w-6xl px-5 py-20 text-center text-sm text-[var(--ink-muted)]">
+                Loading…
+              </div>
+            }
+          >
+            {view === 'story' && <StoryView onExplore={() => handleNavigate('home')} />}
+            {view === 'track' && (
+              <TrackOrderView
+                initialOrderId={trackedOrderId}
+                currentUser={currentUser}
+                onOpenInvoice={setInvoiceOrder}
+                onNotify={showToast}
+              />
+            )}
+            {view === 'faq' && (
+              <FaqView
+                onTrackOrder={() => handleNavigate('track')}
+                onOpenManage={handleOpenAdmin}
+              />
+            )}
+            {view === 'auth' && (
+              <AuthView
+                key={authInitialRole}
+                initialRole={authInitialRole}
+                lang={lang}
+                theme={theme}
+                onChangeLang={setLang}
+                onToggleTheme={toggleTheme}
+                onAuthenticated={handleAuthenticated}
+                onNotify={showToast}
+              />
+            )}
+            {view === 'account' && currentUser && (
+              <UserDashboardView
                 user={currentUser}
+                products={products}
+                wishlist={wishlist}
+                notifications={customerNotifications}
+                onMarkNotificationsRead={handleMarkCustomerAlertsRead}
+                onToggleWishlist={handleToggleWishlist}
+                onSelectProduct={handleSelectProduct}
+                onAddToCart={handleAddToCart}
+                onReorderOrder={handleReorderOrder}
                 onOpenInvoice={setInvoiceOrder}
                 onUserUpdated={setCurrentUser}
+                onLogout={handleLogout}
+                onExplore={() => handleNavigate('home')}
+                onTrackOrder={handleTrackOrder}
+                onNotify={showToast}
+              />
+            )}
+            {view === 'staff' &&
+              currentUser &&
+              (currentUser.role === 'staff' || currentUser.role === 'admin') && (
+                <StaffDashboardView
+                  user={currentUser}
+                  onOpenInvoice={setInvoiceOrder}
+                  onUserUpdated={setCurrentUser}
+                  onLogout={handleLogout}
+                  onNotify={showToast}
+                />
+              )}
+            {view === 'admin' && currentUser?.role === 'admin' && (
+              <AdminDashboardView
+                user={currentUser}
+                products={products}
+                coupons={coupons}
+                festivalBanner={festivalBanner}
+                onFestivalBannerChange={setFestivalBanner}
+                onCouponsChange={setCoupons}
+                onProductsChange={setProducts}
+                onOpenInvoice={setInvoiceOrder}
+                onUserUpdated={setCurrentUser}
+                onNavigateStore={() => handleNavigate('home')}
                 onLogout={handleLogout}
                 onNotify={showToast}
               />
             )}
-          {view === 'admin' && currentUser?.role === 'admin' && (
-            <AdminDashboardView
-              user={currentUser}
-              products={products}
-              coupons={coupons}
-              festivalBanner={festivalBanner}
-              onFestivalBannerChange={setFestivalBanner}
-              onCouponsChange={setCoupons}
-              onProductsChange={setProducts}
-              onOpenInvoice={setInvoiceOrder}
-              onUserUpdated={setCurrentUser}
-              onNavigateStore={() => handleNavigate('home')}
-              onLogout={handleLogout}
-              onNotify={showToast}
-            />
-          )}
+          </Suspense>
         </main>
 
         <Footer onNavigate={handleNavigate} currentUser={currentUser} lang={lang} />

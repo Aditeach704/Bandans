@@ -18,12 +18,24 @@ export type PaymentStatus = 'Pending' | 'Paid' | 'Failed' | 'Refunded';
 
 export type PaymentMethod = 'cod' | 'online';
 
+export interface DukandarFreeGiftRule {
+  productId: string;
+  name: string;
+  qtyPerFullPack: number;
+  minPacks: number;
+}
+
 export interface Product {
   id: string;
   name: string;
   category: ProductCategory;
   price: number;
   usp?: number;
+  uspOptions?: Record<string, number>;
+  dukandarPackSize?: number;
+  dukandarUnit?: 'dozen' | 'pack';
+  dukandarAllowHalf?: boolean;
+  dukandarFreeGift?: DukandarFreeGiftRule;
   priceOptions?: number[];
   pack: string;
   description: string;
@@ -49,6 +61,7 @@ export interface WholesaleTier {
 export interface HydratedCartLine {
   lineKey: string;
   product: Product;
+  variantPrice?: number;
   baseUnitPrice: number;
   unitPrice: number;
   discountPercent: number;
@@ -56,6 +69,10 @@ export interface HydratedCartLine {
   rawLineTotal: number;
   savings: number;
   lineTotal: number;
+  unitLabel?: string;
+  pieceCount?: number;
+  isFreeGift?: boolean;
+  giftNote?: string;
 }
 
 export interface OrderLineItem {
@@ -67,6 +84,9 @@ export interface OrderLineItem {
   savings?: number;
   quantity: number;
   lineTotal: number;
+  unitLabel?: string;
+  pieceCount?: number;
+  isFreeGift?: boolean;
 }
 
 export interface DeliveryDetails {

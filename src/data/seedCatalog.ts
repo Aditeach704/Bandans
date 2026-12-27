@@ -7,6 +7,11 @@ export const SEED_PRODUCTS: Product[] = [
     category: 'dhoop',
     price: 10,
     priceOptions: [10, 20, 30, 50],
+    usp: 100,
+    uspOptions: { '10': 100, '20': 200, '30': 300, '50': 504 },
+    dukandarPackSize: 12,
+    dukandarUnit: 'dozen',
+    dukandarAllowHalf: true,
     pack: 'Per piece',
     description:
       "Bandana's® Sugandhi Dhoop in the signature yellow wrapper. Available in ₹10, ₹20, ₹30, and ₹50 per piece.",
@@ -18,6 +23,10 @@ export const SEED_PRODUCTS: Product[] = [
     name: 'Pink Pack (পিঙ্ক প্যাকেট)',
     category: 'dhuno',
     price: 10,
+    usp: 96,
+    dukandarPackSize: 12,
+    dukandarUnit: 'dozen',
+    dukandarAllowHalf: true,
     pack: 'Per piece',
     description:
       "Bandana's® aromatic pink pack incense sticks. Sold at ₹10 per piece for everyday worship.",
@@ -30,6 +39,11 @@ export const SEED_PRODUCTS: Product[] = [
     category: 'agarbatti',
     price: 10,
     priceOptions: [10, 20],
+    usp: 100,
+    uspOptions: { '10': 100, '20': 200 },
+    dukandarPackSize: 12,
+    dukandarUnit: 'dozen',
+    dukandarAllowHalf: true,
     pack: 'Per piece',
     description:
       "Classic Bandana's® incense sticks in the red wrapper. Available in ₹10 and ₹20 per piece.",
@@ -41,6 +55,10 @@ export const SEED_PRODUCTS: Product[] = [
     name: 'White Pack (সাদা প্যাকেট)',
     category: 'agarbatti',
     price: 5,
+    usp: 50,
+    dukandarPackSize: 12,
+    dukandarUnit: 'dozen',
+    dukandarAllowHalf: true,
     pack: 'Per piece',
     description:
       'Everyday white paper-wrapped incense roll. Sold at ₹5 per piece for daily prayers.',
@@ -52,6 +70,10 @@ export const SEED_PRODUCTS: Product[] = [
     name: 'Fantacy (ফ্যান্টাসি)',
     category: 'agarbatti',
     price: 40,
+    usp: 130,
+    dukandarPackSize: 4,
+    dukandarUnit: 'pack',
+    dukandarAllowHalf: false,
     pack: 'Per piece',
     description:
       "Bandana's® Fantacy premium incense sticks with a rich, lingering aroma. Sold at ₹40 per piece.",
@@ -63,6 +85,10 @@ export const SEED_PRODUCTS: Product[] = [
     name: 'Pujaarchana (পূজা অর্চনা)',
     category: 'puja',
     price: 20,
+    usp: 200,
+    dukandarPackSize: 12,
+    dukandarUnit: 'dozen',
+    dukandarAllowHalf: true,
     pack: 'Per piece',
     description:
       "Bandana's® 5 in 1 Pujaarchana agarbatti box crafted for daily worship and auspicious rituals. ₹20 per piece.",
@@ -74,6 +100,10 @@ export const SEED_PRODUCTS: Product[] = [
     name: 'Unique (ইউনিক)',
     category: 'agarbatti',
     price: 5,
+    usp: 50,
+    dukandarPackSize: 12,
+    dukandarUnit: 'dozen',
+    dukandarAllowHalf: true,
     pack: 'Per piece',
     description:
       "Bandana's® Unique incense sticks for lasting household fragrance. Sold at ₹5 per piece.",
@@ -85,6 +115,10 @@ export const SEED_PRODUCTS: Product[] = [
     name: 'Hasi Khusi (হাসি খুশি)',
     category: 'agarbatti',
     price: 10,
+    usp: 100,
+    dukandarPackSize: 12,
+    dukandarUnit: 'dozen',
+    dukandarAllowHalf: true,
     pack: 'Per piece',
     description:
       "Bandana's® Hasi Khusi Special Agarbatti for everyday worship and fresh home fragrance. Sold at ₹10 per piece.",
@@ -96,50 +130,21 @@ export const SEED_PRODUCTS: Product[] = [
     name: 'Sukh Samriddhi (সুখ সমৃদ্ধি)',
     category: 'agarbatti',
     price: 20,
+    usp: 210,
+    dukandarPackSize: 12,
+    dukandarUnit: 'dozen',
+    dukandarAllowHalf: true,
+    dukandarFreeGift: {
+      productId: 'unique',
+      name: 'Unique (₹5 packet)',
+      qtyPerFullPack: 3,
+      minPacks: 1,
+    },
     pack: 'Per piece',
     description:
       "Bandana's® Sukh Samridhi 5 in 1 premium incense sticks for home rituals and prayers. Sold at ₹20 per piece.",
     image: '/images/products/sukh-samriddhi.png',
     stock: 100,
-  },
-  {
-    id: 'daily-puja-combo',
-    name: 'Daily Puja Combo (দৈনিক পূজা কম্বো)',
-    category: 'combo',
-    price: 40,
-    pack: 'Combo (4 packs)',
-    description:
-      "Complete everyday worship bundle saving you time and money. Includes White Pack, Red Pack (₹10), Yellow Pack (₹10), and Pujaarchana.",
-    image: '/images/products/puja-chona.jpg',
-    stock: 60,
-    isCombo: true,
-    bundleItems: 'White Pack + Red Pack (₹10) + Yellow Pack (₹10) + Pujaarchana',
-  },
-  {
-    id: 'evening-arati-combo',
-    name: 'Evening Arati Combo (সন্ধ্যা আরতি কম্বো)',
-    category: 'combo',
-    price: 55,
-    pack: 'Combo (4 packs)',
-    description:
-      "Curated evening ritual pack with rich, lingering fragrance. Includes Yellow Pack (₹20), Pink Pack, Hasi Khusi, and Unique.",
-    image: '/images/products/yellow-pack.jpg',
-    stock: 50,
-    isCombo: true,
-    bundleItems: 'Yellow Pack (₹20) + Pink Pack + Hasi Khusi + Unique',
-  },
-  {
-    id: 'festival-puja-combo',
-    name: 'Durga Puja & Festival Combo (উৎসব কম্বো)',
-    category: 'combo',
-    price: 110,
-    pack: 'Combo (6 packs)',
-    description:
-      "Grand festival celebration pack for Durga Puja, Diwali, and family rituals. Includes Fantacy, Sukh Samriddhi, Pujaarchana, Yellow Pack (₹20), Red Pack (₹10), and Pink Pack.",
-    image: '/images/products/sukh-samriddhi.png',
-    stock: 40,
-    isCombo: true,
-    bundleItems: 'Fantacy + Sukh Samriddhi + Pujaarchana + Yellow (₹20) + Red (₹10) + Pink',
   },
 ];
 
@@ -168,7 +173,6 @@ export const CATEGORY_LABELS: Record<string, string> = {
   dhoop: 'Dhoop',
   dhuno: 'Dhuno',
   puja: 'Puja',
-  combo: 'Combo Packs',
 };
 
 export const ORDER_STATUS_OPTIONS = [

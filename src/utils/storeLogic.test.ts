@@ -194,14 +194,90 @@ test('computeDailySalesSeries and computeTopSellingProducts exclude cancelled or
   assert.equal(top[1].unitsSold, 3);
 });
 
-test('dukandar accounts get USP pricing lower than MRP in hydrateCart', () => {
-  const cart = upsertCartItem([], 'yellow-pack', 2, 20);
+test('dukandar accounts get dozen/pack USP pricing and preserve variantPrice in hydrateCart', () => {
+  const cart = upsertCartItem([], 'yellow-pack', 2, 20, SAMPLE[0], 'dukandar');
   const customerLines = hydrateCart(cart, SAMPLE, 'customer');
   const dukanLines = hydrateCart(cart, SAMPLE, 'dukandar');
   assert.equal(customerLines[0].unitPrice, 20);
+  assert.equal(customerLines[0].variantPrice, 20);
   assert.equal(dukanLines[0].unitPrice, getDukandarPrice(20, SAMPLE[0]));
-  assert.ok(dukanLines[0].unitPrice < customerLines[0].unitPrice);
+  assert.equal(dukanLines[0].variantPrice, 20);
+  assert.equal(dukanLines[0].baseUnitPrice, 20 * 12);
+  assert.ok(dukanLines[0].unitPrice < dukanLines[0].baseUnitPrice);
   assert.ok(dukanLines[0].savings > 0);
+  assert.equal(dukanLines[0].pieceCount, 24);
+});
+
+test('all 9 catalog products match exact Dukandar dozen/pack USP rates and Sukh Samriddhi free offer', async () => {
+  const { SEED_PRODUCTS } = await import('../data/seedCatalog.ts');
+  const { clampQuantityForProduct, getDukandarGiftCount, normalizeCartForRole } = await import('./storeLogic.ts');
+  assert.equal(SEED_PRODUCTS.length, 9);
+  assert.equal(SEED_PRODUCTS.some((p) => p.category === 'combo' || p.isCombo), false);
+  const byId = new Map(SEED_PRODUCTS.map((p) => [p.id, p]));
+
+  const yellow = byId.get('yellow-pack')!;
+  assert.equal(getDukandarPrice(10, yellow), 100);
+  assert.equal(getDukandarPrice(20, yellow), 200);
+  assert.equal(getDukandarPrice(30, yellow), 300);
+  assert.equal(getDukandarPrice(50, yellow), 504);
+
+  assert.equal(getDukandarPrice(10, byId.get('pink-pack')!), 96);
+
+  const red = byId.get('red')!;
+  assert.equal(getDukandarPrice(10, red), 100);
+  assert.equal(getDukandarPrice(20, red), 200);
+
+  assert.equal(getDukandarPrice(5, byId.get('white')!), 50);
+
+  const fantasy = byId.get('fantasy')!;
+  assert.equal(getDukandarPrice(40, fantasy), 130);
+  assert.equal(fantasy.dukandarPackSize, 4);
+  assert.equal(fantasy.dukandarAllowHalf, false);
+  assert.equal(clampQuantityForProduct(0.5, fantasy, 'dukandar'), 1);
+  assert.equal(clampQuantityForProduct(1.5, fantasy, 'dukandar'), 1);
+
+  assert.equal(getDukandarPrice(20, byId.get('puja-chona')!), 200);
+  assert.equal(getDukandarPrice(5, byId.get('unique')!), 50);
+  assert.equal(getDukandarPrice(10, byId.get('hasi-khusi')!), 100);
+
+  const sukh = byId.get('sukh-samriddhi')!;
+  assert.equal(getDukandarPrice(20, sukh), 210);
+  assert.equal(getDukandarGiftCount(sukh, 0.5), 0);
+  assert.equal(getDukandarGiftCount(sukh, 1), 3);
+  assert.equal(getDukandarGiftCount(sukh, 1.5), 3);
+  assert.equal(getDukandarGiftCount(sukh, 2), 6);
+
+  // Public/customer cart never sees free gifts or USP rates
+  const retailHydrated = hydrateCart([{ productId: 'sukh-samriddhi', unitPrice: 20, quantity: 2 }], SEED_PRODUCTS, 'customer');
+  assert.equal(retailHydrated.length, 1);
+  assert.equal(retailHydrated[0].unitPrice, 20);
+  assert.equal(retailHydrated[0].isFreeGift, undefined);
+
+  // Dukandar half dozen Sukh Samriddhi -> ₹105, NO free gift
+  const halfHydrated = hydrateCart([{ productId: 'sukh-samriddhi', unitPrice: 20, quantity: 0.5 }], SEED_PRODUCTS, 'dukandar');
+  assert.equal(halfHydrated.length, 1);
+  assert.equal(halfHydrated[0].lineTotal, 105);
+  assert.equal(halfHydrated[0].pieceCount, 6);
+
+  // Dukandar 1 dozen Sukh Samriddhi -> ₹210 + 3 FREE ₹5 Unique packets
+  const oneDozenHydrated = hydrateCart([{ productId: 'sukh-samriddhi', unitPrice: 20, quantity: 1 }], SEED_PRODUCTS, 'dukandar');
+  assert.equal(oneDozenHydrated.length, 2);
+  assert.equal(oneDozenHydrated[0].lineTotal, 210);
+  assert.equal(oneDozenHydrated[1].isFreeGift, true);
+  assert.equal(oneDozenHydrated[1].quantity, 3);
+  assert.equal(oneDozenHydrated[1].lineTotal, 0);
+
+  // normalizeCartForRole keeps 0.5 on dozen items and enforces min 1 on Fantacy
+  const normalized = normalizeCartForRole(
+    [
+      { productId: 'yellow-pack', unitPrice: 50, quantity: 0.5 },
+      { productId: 'fantasy', unitPrice: 40, quantity: 0.5 },
+    ],
+    SEED_PRODUCTS,
+    'dukandar'
+  );
+  assert.equal(normalized[0].quantity, 0.5);
+  assert.equal(normalized[1].quantity, 1);
 });
 
 test('getLowStockSummary separates out-of-stock and low-stock products', () => {

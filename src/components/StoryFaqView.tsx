@@ -22,9 +22,9 @@ export function StoryView({ onExplore }: { onExplore: () => void }) {
             and the comforting aroma of pure dhuno and incense shared across generations.
           </p>
           <p className="text-sm leading-relaxed text-[#bfa9ad]">
-            From compact everyday packs like Anjali and Puja Chona to family favorites like Sukh
-            Samriddhi and classic Dhuno, every blend is selected to bring warmth and devotion into
-            the home without unnecessary clutter or inflated pricing.
+            From compact everyday packs like White Pack and Pujaarchana to family favorites like
+            Sukh Samriddhi and classic Pink Pack, every blend is selected to bring warmth and
+            devotion into the home without unnecessary clutter or inflated pricing.
           </p>
           <div className="pt-2">
             <button
@@ -41,6 +41,7 @@ export function StoryView({ onExplore }: { onExplore: () => void }) {
             <img
               src={STORY_IMG}
               alt="Hand-rolled agarbatti sticks beside raw sandalwood chips and star anise"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="h-full w-full object-cover"
             />
@@ -52,7 +53,7 @@ export function StoryView({ onExplore }: { onExplore: () => void }) {
         {[
           {
             title: '01. Everyday Devotion',
-            body: 'Accessible packs starting from ₹10 so daily morning and evening arati stays effortless.',
+            body: 'Accessible packs starting from ₹5 so daily morning and evening arati stays effortless.',
           },
           {
             title: '02. Honest Catalogue',

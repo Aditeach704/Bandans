@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Printer, X } from 'lucide-react';
 import { BRAND_INFO } from '../data/seedCatalog';
 import type { Order } from '../types';
@@ -9,6 +10,15 @@ interface InvoiceModalProps {
 }
 
 export function InvoiceModal({ order, onClose }: InvoiceModalProps) {
+  useEffect(() => {
+    if (!order) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [order, onClose]);
+
   if (!order) return null;
 
   return (
@@ -110,12 +120,19 @@ export function InvoiceModal({ order, onClose }: InvoiceModalProps) {
               </thead>
               <tbody className="divide-y divide-[#1f1419]/10">
                 {order.items.map((item) => (
-                  <tr key={`${item.productId}-${item.unitPrice}`}>
-                    <td className="py-2.5 px-3 text-[#1f1419]">{item.name}</td>
-                    <td className="py-2.5 px-3 text-right tabular-nums">{formatINR(item.unitPrice)}</td>
-                    <td className="py-2.5 px-3 text-right tabular-nums">{item.quantity}</td>
-                    <td className="py-2.5 px-3 text-right tabular-nums font-medium">
-                      {formatINR(item.lineTotal)}
+                  <tr key={`${item.productId}-${item.unitPrice}`} className={item.isFreeGift ? 'bg-[#ecfdf3]' : ''}>
+                    <td className={`py-2.5 px-3 ${item.isFreeGift ? 'text-[#067647] font-medium' : 'text-[#1f1419]'}`}>
+                      {item.isFreeGift ? '★ ' : ''}
+                      {item.name}
+                    </td>
+                    <td className="py-2.5 px-3 text-right tabular-nums">
+                      {item.isFreeGift ? 'FREE' : formatINR(item.unitPrice)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right tabular-nums">
+                      {item.unitLabel || item.quantity}
+                    </td>
+                    <td className={`py-2.5 px-3 text-right tabular-nums font-medium ${item.isFreeGift ? 'text-[#067647] font-bold' : ''}`}>
+                      {item.isFreeGift ? 'FREE (₹0)' : formatINR(item.lineTotal)}
                     </td>
                   </tr>
                 ))}

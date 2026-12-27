@@ -115,12 +115,17 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     function isValidProduct(data, productId) {
       return data.keys().hasAll(['id', 'name', 'category', 'price', 'pack', 'description', 'image', 'stock', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'category', 'price', 'usp', 'priceOptions', 'pack', 'description', 'image', 'stock', 'isCombo', 'bundleItems', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'category', 'price', 'usp', 'uspOptions', 'dukandarPackSize', 'dukandarUnit', 'dukandarAllowHalf', 'dukandarFreeGift', 'priceOptions', 'pack', 'description', 'image', 'stock', 'isCombo', 'bundleItems', 'updatedAt'])
         && data.id == productId
         && isValidString(data.name, 2, 120)
         && data.category in ['agarbatti', 'dhoop', 'dhuno', 'puja', 'combo']
         && data.price is number && data.price > 0 && data.price <= 100000
-        && (!('usp' in data) || (data.usp is number && data.usp > 0 && data.usp <= data.price))
+        && (!('usp' in data) || (data.usp is number && data.usp > 0 && data.usp <= 100000))
+        && (!('uspOptions' in data) || (data.uspOptions is map && data.uspOptions.size() <= 10))
+        && (!('dukandarPackSize' in data) || (data.dukandarPackSize is number && data.dukandarPackSize >= 1 && data.dukandarPackSize <= 1000))
+        && (!('dukandarUnit' in data) || data.dukandarUnit in ['dozen', 'pack'])
+        && (!('dukandarAllowHalf' in data) || data.dukandarAllowHalf is bool)
+        && (!('dukandarFreeGift' in data) || (data.dukandarFreeGift is map && data.dukandarFreeGift.keys().hasAll(['productId', 'name', 'qtyPerFullPack', 'minPacks'])))
         && (!('priceOptions' in data) || (data.priceOptions is list && data.priceOptions.size() >= 1 && data.priceOptions.size() <= 10 && data.priceOptions[0] is number))
         && isValidString(data.pack, 1, 60)
         && data.description is string && data.description.size() <= 800
@@ -284,7 +289,7 @@ service cloud.firestore {
         && data.orderId == orderId
         && data.status in ['New', 'Confirmed', 'Packed', 'Out for delivery', 'Delivered', 'Cancelled']
         && data.paymentStatus in ['Pending', 'Paid', 'Failed', 'Refunded']
-        && data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 2500
+        && data.itemCount is number && data.itemCount >= 0.5 && data.itemCount <= 2500
         && data.total is number && data.total >= 0 && data.total <= 10000050
         && isValidTimestamp(data.updatedAt);
     }
