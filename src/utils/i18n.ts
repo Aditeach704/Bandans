@@ -193,7 +193,7 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
     },
     hero: {
       eyebrow: 'Founded 1994 · 8/2 Sarkar Para Lane, Bhadreswar, Hooghly · Near Malgudam',
-      title: 'A fragrance for every sacred moment.',
+      title: 'A fragrance for every devotional moment.',
       subtitle:
         "Hand-selected agarbatti, pure dhuno, dhoop, and everyday puja essentials from Bandana's® — founded by Madan Mohan Ghatak.",
       exploreCta: 'Explore collection',
