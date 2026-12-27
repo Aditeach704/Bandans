@@ -4,7 +4,7 @@ export type LanguageCode = 'en' | 'bn' | 'hi';
 
 export type ThemeMode = 'light' | 'dark';
 
-export type OrderMode = 'retail' | 'wholesale';
+export type OrderMode = 'retail' | 'dukan' | 'wholesale';
 
 export type OrderStatus =
   | 'New'
@@ -23,6 +23,7 @@ export interface Product {
   name: string;
   category: ProductCategory;
   price: number;
+  usp?: number;
   priceOptions?: number[];
   pack: string;
   description: string;
@@ -77,7 +78,7 @@ export interface DeliveryDetails {
   notes: string;
 }
 
-export type UserRole = 'customer' | 'staff' | 'admin';
+export type UserRole = 'customer' | 'dukandar' | 'staff' | 'admin';
 
 export interface UserAddress {
   address: string;
@@ -95,6 +96,9 @@ export interface UserProfile {
   role: UserRole;
   verified: boolean;
   active: boolean;
+  shopName?: string;
+  shopAddress?: string;
+  gstNumber?: string;
   defaultAddress?: UserAddress;
   createdAt?: string;
   updatedAt?: string;
@@ -178,11 +182,13 @@ export interface Order {
     phone: string;
   };
   orderMode?: OrderMode;
+  priceType?: 'MRP' | 'USP';
   items: OrderLineItem[];
   rawSubtotal?: number;
   bulkDiscount?: number;
   subtotal: number;
   shipping: number;
+  tip?: number;
   total: number;
   status: OrderStatus;
   paymentMethod: PaymentMethod;

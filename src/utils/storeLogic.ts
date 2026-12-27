@@ -5,11 +5,13 @@ import type {
   OrderMode,
   Product,
   ProductCategory,
+  UserRole,
   WholesaleTier,
 } from '../types';
 
-export const FREE_SHIPPING_THRESHOLD = 499;
-export const FLAT_SHIPPING_FEE = 40;
+export const FREE_SHIPPING_THRESHOLD = 0;
+export const FLAT_SHIPPING_FEE = 0;
+export const MAX_TIP_AMOUNT = 50;
 export const MAX_QTY_PER_ITEM = 50;
 export const LOW_STOCK_THRESHOLD = 20;
 
@@ -31,10 +33,43 @@ export function getAllowedPrices(product: Product): number[] {
   return [Number(product.price)];
 }
 
-export function formatProductPriceDisplay(product: Product): string {
+export function isDukandarRole(role?: UserRole): boolean {
+  return role === 'dukandar';
+}
+
+export function clampTip(value: unknown): number {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(MAX_TIP_AMOUNT, n);
+}
+
+/**
+ * Wholesale / shopkeeper USP price for Dukandar accounts.
+ * Uses explicit product.usp for single-price products when present, otherwise 15% off MRP.
+ */
+export function getDukandarPrice(mrp: number, product?: Product): number {
+  const safeMrp = Math.max(0, Number(mrp) || 0);
+  if (safeMrp === 0) return 0;
+  const hasMultipleOptions =
+    Array.isArray(product?.priceOptions) && product!.priceOptions!.length > 1;
+  if (
+    !hasMultipleOptions &&
+    product?.usp !== undefined &&
+    Number.isFinite(Number(product.usp)) &&
+    Number(product.usp) > 0
+  ) {
+    return Math.min(safeMrp, Number(product.usp));
+  }
+  return Math.max(1, Math.round(safeMrp * 0.85));
+}
+
+export function formatProductPriceDisplay(product: Product, role?: UserRole): string {
   const opts = getAllowedPrices(product);
-  if (opts.length <= 1) return formatINR(opts[0]);
-  return `${formatINR(opts[0])} – ${formatINR(opts[opts.length - 1])}`;
+  const effective = isDukandarRole(role)
+    ? opts.map((p) => getDukandarPrice(p, product))
+    : opts;
+  if (effective.length <= 1) return formatINR(effective[0]);
+  return `${formatINR(effective[0])} – ${formatINR(effective[effective.length - 1])}`;
 }
 
 export function getWholesaleDiscountPercent(_quantity: number): number {
@@ -168,10 +203,15 @@ export function setCartItemQuantity(
   );
 }
 
-export function hydrateCart(cart: CartItem[], products: Product[]): HydratedCartLine[] {
+export function hydrateCart(
+  cart: CartItem[],
+  products: Product[],
+  role?: UserRole
+): HydratedCartLine[] {
   const safeCart = Array.isArray(cart) ? cart : [];
   const safeProducts = Array.isArray(products) ? products : [];
   const map = new Map(safeProducts.map((p) => [p.id, p]));
+  const useUsp = isDukandarRole(role);
   const lines: HydratedCartLine[] = [];
   for (const item of safeCart) {
     const product = map.get(item.productId);
@@ -182,29 +222,36 @@ export function hydrateCart(cart: CartItem[], products: Product[]): HydratedCart
         ? Number(item.unitPrice)
         : allowed[0];
     const quantity = clampQuantity(item.quantity);
-    const pricing = calculateLinePricing(baseUnitPrice, quantity);
+    const unitPrice = useUsp ? getDukandarPrice(baseUnitPrice, product) : baseUnitPrice;
+    const rawLineTotal = Math.round(baseUnitPrice * quantity * 100) / 100;
+    const lineTotal = Math.round(unitPrice * quantity * 100) / 100;
+    const savings = Math.max(0, Math.round((rawLineTotal - lineTotal) * 100) / 100);
+    const discountPercent =
+      baseUnitPrice > 0 ? Math.round(((baseUnitPrice - unitPrice) / baseUnitPrice) * 100) : 0;
     lines.push({
       lineKey: makeCartLineKey(product.id, item.unitPrice ?? baseUnitPrice),
       product,
-      baseUnitPrice: pricing.baseUnitPrice,
-      unitPrice: pricing.unitPrice,
-      discountPercent: pricing.discountPercent,
+      baseUnitPrice,
+      unitPrice,
+      discountPercent,
       quantity,
-      rawLineTotal: pricing.rawLineTotal,
-      savings: pricing.savings,
-      lineTotal: pricing.lineTotal,
+      rawLineTotal,
+      savings,
+      lineTotal,
     });
   }
   return lines;
 }
 
 export function calculateTotals(
-  lines: { lineTotal: number; rawLineTotal?: number; savings?: number }[]
+  lines: { lineTotal: number; rawLineTotal?: number; savings?: number }[],
+  tip = 0
 ): {
   rawSubtotal: number;
   bulkDiscount: number;
   subtotal: number;
   shipping: number;
+  tip: number;
   total: number;
   amountToFreeShipping: number;
   freeShippingProgress: number;
@@ -219,17 +266,17 @@ export function calculateTotals(
     ) * 100
   ) / 100;
   const bulkDiscount = Math.max(0, Math.round((rawSubtotal - subtotal) * 100) / 100);
-  const shipping = subtotal === 0 || subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : FLAT_SHIPPING_FEE;
-  const amountToFreeShipping = Math.max(0, Math.round((FREE_SHIPPING_THRESHOLD - subtotal) * 100) / 100);
-  const freeShippingProgress = Math.min(100, Math.round((subtotal / FREE_SHIPPING_THRESHOLD) * 100));
+  const shipping = 0;
+  const safeTip = subtotal > 0 ? clampTip(tip) : 0;
   return {
     rawSubtotal,
     bulkDiscount,
     subtotal,
     shipping,
-    total: Math.round((subtotal + shipping) * 100) / 100,
-    amountToFreeShipping,
-    freeShippingProgress,
+    tip: safeTip,
+    total: Math.round((subtotal + shipping + safeTip) * 100) / 100,
+    amountToFreeShipping: 0,
+    freeShippingProgress: 100,
   };
 }
 

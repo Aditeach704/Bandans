@@ -6,6 +6,8 @@ import {
   formatINR,
   getAllowedPrices,
   getCategoryLabel,
+  getDukandarPrice,
+  isDukandarRole,
   MAX_QTY_PER_ITEM,
 } from '../utils/storeLogic';
 import { TRANSLATIONS } from '../utils/i18n';
@@ -68,9 +70,11 @@ export function ProductModal({
 
   if (!product) return null;
 
+  const isDukandar = isDukandarRole(currentUser?.role);
   const priceOptions = getAllowedPrices(product);
   const basePrice = priceOptions.includes(selectedPrice) ? selectedPrice : priceOptions[0];
-  const pricing = calculateLinePricing(basePrice, quantity);
+  const effectiveUnitPrice = isDukandar ? getDukandarPrice(basePrice, product) : basePrice;
+  const pricing = calculateLinePricing(effectiveUnitPrice, quantity);
   const productReviews = reviews.filter((r) => r.productId === product.id);
   const avgRating =
     productReviews.length > 0
@@ -154,10 +158,20 @@ export function ProductModal({
               {product.name}
             </h2>
 
-            <div className="flex items-baseline gap-2.5 tabular-nums">
+            <div className="flex items-baseline gap-2.5 tabular-nums flex-wrap">
               <span className="text-2xl font-bold text-[var(--accent)]">
                 {formatINR(pricing.unitPrice)}
               </span>
+              {isDukandar && (
+                <>
+                  <span className="text-sm line-through text-[var(--ink-muted)]">
+                    MRP {formatINR(basePrice)}
+                  </span>
+                  <span className="text-xs font-semibold text-[var(--accent-gold)]">
+                    Dukan USP
+                  </span>
+                </>
+              )}
               <span className="text-xs text-[var(--ink-muted)]">/ pc</span>
             </div>
 
@@ -183,7 +197,7 @@ export function ProductModal({
                           : 'border border-[var(--line-strong)] text-[var(--ink-secondary)] hover:border-[var(--accent)]'
                       }`}
                     >
-                      {formatINR(opt)}
+                      {formatINR(isDukandar ? getDukandarPrice(opt, product) : opt)}
                     </button>
                   ))}
                 </div>

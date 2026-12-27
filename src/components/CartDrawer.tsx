@@ -9,15 +9,39 @@ import type {
 } from '../types';
 import {
   calculateTotals,
+  clampTip,
   formatINR,
-  FREE_SHIPPING_THRESHOLD,
+  isDukandarRole,
   MAX_QTY_PER_ITEM,
+  MAX_TIP_AMOUNT,
   validateDeliveryDetails,
-  validateRegistrationInput,
 } from '../utils/storeLogic';
 import { TRANSLATIONS } from '../utils/i18n';
-import { loginWithRole, placeOrder, registerCustomer } from '../utils/api';
+import { placeOrder, signInWithGoogleAccount } from '../utils/api';
 import { ProductArtwork } from './ProductArtwork';
+
+function GoogleGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.8-2.1-6.8-5H1.2v3.1C3.2 21.4 7.3 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.2 14.3c-.2-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3V6.6H1.2C.4 8.2 0 10.1 0 12s.4 3.8 1.2 5.4l4-3.1z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4C18 1.2 15.2 0 12 0 7.3 0 3.2 2.6 1.2 6.6l4 3.1c1-2.9 3.6-4.9 6.8-4.9z"
+      />
+    </svg>
+  );
+}
 
 interface CartDrawerProps {
   open: boolean;
@@ -69,14 +93,16 @@ export function CartDrawer({
   const [orderNotice, setOrderNotice] = useState('');
 
   // Inline checkout auth state (shown only when a guest clicks Proceed to checkout)
-  const [authMode, setAuthMode] = useState<'signup' | 'login'>('signup');
+  const [authMode, setAuthMode] = useState<'signup' | 'login' | 'dukan_signup' | 'dukan_login'>('signup');
   const [authName, setAuthName] = useState('');
+  const [authShopName, setAuthShopName] = useState('');
+  const [authShopAddress, setAuthShopAddress] = useState('');
   const [authPhone, setAuthPhone] = useState('');
-  const [authEmail, setAuthEmail] = useState('');
-  const [authPassword, setAuthPassword] = useState('');
-  const [authConfirm, setAuthConfirm] = useState('');
   const [authError, setAuthError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
+
+  // Optional delivery tip (₹0 to ₹50)
+  const [tipAmount, setTipAmount] = useState<number>(0);
 
   useEffect(() => {
     if (open && lines.length > 0 && initialStep === 'checkout') {
@@ -117,7 +143,8 @@ export function CartDrawer({
 
   if (!open) return null;
 
-  const totals = calculateTotals(lines);
+  const isDukandar = isDukandarRole(currentUser?.role);
+  const totals = calculateTotals(lines, tipAmount);
 
   const handleClose = () => {
     if (step === 'confirmed') {
@@ -153,11 +180,13 @@ export function CartDrawer({
         })),
         delivery: lockedDelivery,
         paymentMethod: 'cod',
+        tip: clampTip(tipAmount),
       });
       setConfirmedOrder(result.order);
       setOrderNotice(result.notice);
       onOrderPlaced(result.order);
       onClearCart();
+      setTipAmount(0);
       setDelivery({
         ...EMPTY_DELIVERY,
         recipient: currentUser?.name || '',
@@ -179,41 +208,39 @@ export function CartDrawer({
   const handleInlineAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
+    if (authMode === 'dukan_signup') {
+      if (authName.trim().length < 2) {
+        setAuthError('Enter the shop owner name.');
+        return;
+      }
+      if (authPhone.replace(/\D/g, '').length < 10) {
+        setAuthError('Enter a valid 10-digit mobile number.');
+        return;
+      }
+      if (authShopName.trim().length < 2) {
+        setAuthError('Enter your Dukan / Shop name.');
+        return;
+      }
+    }
     setAuthBusy(true);
     try {
-      if (authMode === 'signup') {
-        const check = validateRegistrationInput({
-          name: authName,
-          email: authEmail,
-          phone: authPhone,
-          password: authPassword,
-          confirmPassword: authConfirm,
-        });
-        if (!check.valid) {
-          setAuthError(Object.values(check.errors)[0] || 'Check your details.');
-          setAuthBusy(false);
-          return;
-        }
-        const res = await registerCustomer({
-          name: authName,
-          email: authEmail,
-          phone: authPhone,
-          password: authPassword,
-        });
-        onAuthenticated(res.user);
-      } else {
-        const { user } = await loginWithRole({
-          email: authEmail,
-          password: authPassword,
-          role: 'customer',
-        });
-        onAuthenticated(user);
-      }
-      setAuthPassword('');
-      setAuthConfirm('');
+      const modeMap = {
+        signup: 'customer_signup',
+        login: 'customer_login',
+        dukan_signup: 'dukan_signup',
+        dukan_login: 'dukan_login',
+      } as const;
+      const res = await signInWithGoogleAccount({
+        mode: modeMap[authMode],
+        name: authName.trim() || undefined,
+        phone: authPhone.trim() || undefined,
+        shopName: authShopName.trim() || undefined,
+        shopAddress: authShopAddress.trim() || undefined,
+      });
+      onAuthenticated(res.user);
       setStep('checkout');
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Could not sign in.');
+      setAuthError(err instanceof Error ? err.message : 'Could not sign in with Google.');
     } finally {
       setAuthBusy(false);
     }
@@ -255,7 +282,14 @@ export function CartDrawer({
             )}
             <h2 className="font-display text-2xl font-semibold text-[var(--ink-primary)]">
               {step === 'bag' && t.cart.yourBag}
-              {step === 'auth' && (authMode === 'signup' ? 'Sign up to checkout' : 'Login to checkout')}
+              {step === 'auth' &&
+                (authMode === 'signup'
+                  ? 'Sign up to checkout'
+                  : authMode === 'login'
+                  ? 'Login to checkout'
+                  : authMode === 'dukan_signup'
+                  ? 'Dukan Registration'
+                  : 'Dukan Login')}
               {step === 'checkout' && t.cart.checkout}
               {step === 'confirmed' && t.cart.confirmed}
             </h2>
@@ -297,6 +331,18 @@ export function CartDrawer({
                   <span className="text-[var(--ink-muted)]">Payment</span>
                   <span className="text-[var(--ink-primary)] font-medium">Cash on Delivery</span>
                 </div>
+                <div className="flex justify-between">
+                  <span className="text-[var(--ink-muted)]">Shipping</span>
+                  <span className="text-[var(--success)] font-medium">Free (₹0)</span>
+                </div>
+                {(confirmedOrder.tip ?? 0) > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-[var(--ink-muted)]">Delivery tip</span>
+                    <span className="tabular-nums text-[var(--ink-primary)] font-medium">
+                      {formatINR(confirmedOrder.tip || 0)}
+                    </span>
+                  </div>
+                )}
                 <div className="border-t border-[var(--line)] pt-2.5 flex justify-between font-bold text-[var(--ink-primary)]">
                   <span>{t.cart.total}</span>
                   <span className="tabular-nums text-[var(--accent)]">{formatINR(confirmedOrder.total)}</span>
@@ -332,23 +378,15 @@ export function CartDrawer({
               </div>
             ) : (
               <div className="space-y-5">
-                <div className="space-y-2 border-b border-[var(--line)] pb-4">
-                  <div className="flex justify-between text-xs text-[var(--ink-secondary)]">
-                    <span>
-                      {totals.amountToFreeShipping > 0
-                        ? `${t.cart.freeShipRemaining} (${formatINR(totals.amountToFreeShipping)})`
-                        : t.cart.freeShipQualified}
+                <div className="flex items-center justify-between border-b border-[var(--line)] pb-3 text-xs">
+                  <span className="font-medium text-[var(--success)]">
+                    Free shipping on all orders (₹0)
+                  </span>
+                  {isDukandar && (
+                    <span className="font-semibold text-[var(--accent-gold)]">
+                      Dukan USP Active
                     </span>
-                    <span className="tabular-nums font-semibold text-[var(--accent-gold)]">
-                      ₹{FREE_SHIPPING_THRESHOLD}
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                    <div
-                      className="h-full bg-[var(--accent)] transition-all duration-300"
-                      style={{ width: `${totals.freeShippingProgress}%` }}
-                    />
-                  </div>
+                  )}
                 </div>
 
                 <div className="divide-y divide-[var(--line)]">
@@ -366,6 +404,15 @@ export function CartDrawer({
                               </h3>
                               <p className="text-xs text-[var(--ink-muted)] tabular-nums">
                                 {formatINR(unitPrice)} / pc
+                                {isDukandar && (
+                                  <>
+                                    {' · '}
+                                    <span className="line-through">{formatINR(baseUnitPrice)}</span>
+                                    <span className="ml-1 font-semibold text-[var(--accent-gold)]">
+                                      USP
+                                    </span>
+                                  </>
+                                )}
                               </p>
                             </div>
                             <span className="tabular-nums text-sm font-bold text-[var(--accent)] shrink-0">
@@ -424,10 +471,12 @@ export function CartDrawer({
           ) : step === 'auth' ? (
             <form id="bag-auth-form" onSubmit={handleInlineAuthSubmit} className="space-y-4">
               <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
-                Sign up or log in here to continue placing your Cash on Delivery order. No email verification required.
+                Customers sign up or log in normally. Shopkeepers (Dukandar) choose{' '}
+                <strong className="text-[var(--ink-primary)]">Dukan Registration</strong> or{' '}
+                <strong className="text-[var(--ink-primary)]">Dukan Login</strong> to get USP pricing.
               </p>
 
-              <div className="grid grid-cols-2 gap-1 rounded-sm border border-[var(--line)] bg-[var(--bg-subtle)] p-1 text-xs">
+              <div className="grid grid-cols-2 gap-1.5 rounded-sm border border-[var(--line)] bg-[var(--bg-subtle)] p-1 text-xs">
                 <button
                   type="button"
                   onClick={() => {
@@ -440,7 +489,7 @@ export function CartDrawer({
                       : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                   }`}
                 >
-                  Create account
+                  Customer Sign Up
                 </button>
                 <button
                   type="button"
@@ -454,7 +503,35 @@ export function CartDrawer({
                       : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                   }`}
                 >
-                  Already have account?
+                  Customer Login
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('dukan_signup');
+                    setAuthError('');
+                  }}
+                  className={`rounded-[2px] py-2 font-semibold cursor-pointer transition-colors ${
+                    authMode === 'dukan_signup'
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  Dukan Registration
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('dukan_login');
+                    setAuthError('');
+                  }}
+                  className={`rounded-[2px] py-2 font-semibold cursor-pointer transition-colors ${
+                    authMode === 'dukan_login'
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  Dukan Login
                 </button>
               </div>
 
@@ -465,84 +542,98 @@ export function CartDrawer({
               )}
 
               {authMode === 'signup' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="bag-name" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                      Full name *
-                    </label>
-                    <input
-                      id="bag-name"
-                      type="text"
-                      required
-                      value={authName}
-                      onChange={(e) => setAuthName(e.target.value)}
-                      placeholder="Full name"
-                      className="field-input rounded-sm px-3 py-2 text-sm"
-                    />
-                  </div>
+                <div className="space-y-3">
                   <div>
                     <label htmlFor="bag-phone" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                      Phone number *
+                      Phone number (optional — speeds up delivery)
                     </label>
                     <input
                       id="bag-phone"
                       type="tel"
-                      required
                       value={authPhone}
                       onChange={(e) => setAuthPhone(e.target.value)}
                       placeholder="10-digit mobile"
-                      className="field-input rounded-sm px-3 py-2 text-sm"
+                      className="field-input rounded-sm px-3 py-2 text-sm tabular-nums"
                     />
                   </div>
+                  <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
+                    Tap <strong className="text-[var(--ink-primary)]">Continue with Google</strong> below
+                    to sign up instantly without remembering a password. Your orders sync across all phones.
+                  </p>
                 </div>
               )}
 
-              <div>
-                <label htmlFor="bag-email" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                  Email address *
-                </label>
-                <input
-                  id="bag-email"
-                  type="email"
-                  required
-                  value={authEmail}
-                  onChange={(e) => setAuthEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="field-input rounded-sm px-3 py-2 text-sm"
-                />
-              </div>
+              {authMode === 'dukan_signup' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="bag-name" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                        Owner name *
+                      </label>
+                      <input
+                        id="bag-name"
+                        type="text"
+                        required
+                        value={authName}
+                        onChange={(e) => setAuthName(e.target.value)}
+                        placeholder="Owner full name"
+                        className="field-input rounded-sm px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="bag-phone" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                        Phone number *
+                      </label>
+                      <input
+                        id="bag-phone"
+                        type="tel"
+                        required
+                        value={authPhone}
+                        onChange={(e) => setAuthPhone(e.target.value)}
+                        placeholder="10-digit mobile"
+                        className="field-input rounded-sm px-3 py-2 text-sm tabular-nums"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="bag-shop-name" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                      Dukan / Shop name *
+                    </label>
+                    <input
+                      id="bag-shop-name"
+                      type="text"
+                      required
+                      value={authShopName}
+                      onChange={(e) => setAuthShopName(e.target.value)}
+                      placeholder="e.g. Maa Kali Bhandar"
+                      className="field-input rounded-sm px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="bag-shop-addr" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                      Shop address (optional)
+                    </label>
+                    <input
+                      id="bag-shop-addr"
+                      type="text"
+                      value={authShopAddress}
+                      onChange={(e) => setAuthShopAddress(e.target.value)}
+                      placeholder="Market / Area"
+                      className="field-input rounded-sm px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
+                    Then tap <strong className="text-[var(--ink-primary)]">Register Dukan with Google</strong>{' '}
+                    below to unlock USP wholesale prices on every product.
+                  </p>
+                </div>
+              )}
 
-              <div>
-                <label htmlFor="bag-pass" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                  Password *
-                </label>
-                <input
-                  id="bag-pass"
-                  type="password"
-                  required
-                  minLength={authMode === 'signup' ? 8 : 1}
-                  value={authPassword}
-                  onChange={(e) => setAuthPassword(e.target.value)}
-                  placeholder={authMode === 'signup' ? 'Min 8 characters' : 'Enter password'}
-                  className="field-input rounded-sm px-3 py-2 text-sm"
-                />
-              </div>
-
-              {authMode === 'signup' && (
-                <div>
-                  <label htmlFor="bag-confirm" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                    Confirm password *
-                  </label>
-                  <input
-                    id="bag-confirm"
-                    type="password"
-                    required
-                    minLength={8}
-                    value={authConfirm}
-                    onChange={(e) => setAuthConfirm(e.target.value)}
-                    placeholder="Repeat password"
-                    className="field-input rounded-sm px-3 py-2 text-sm"
-                  />
+              {(authMode === 'login' || authMode === 'dukan_login') && (
+                <div className="surface-subtle rounded-sm border border-[var(--line)] p-4 text-xs leading-relaxed text-[var(--ink-secondary)]">
+                  {authMode === 'dukan_login'
+                    ? 'Sign in with the Google account linked to your Dukan Registration to unlock USP prices instantly.'
+                    : 'Sign in with your Google account to view your saved address and complete checkout.'}
                 </div>
               )}
             </form>
@@ -583,8 +674,27 @@ export function CartDrawer({
                 </div>
               </div>
               <div className="text-xs font-medium text-[var(--ink-secondary)] pt-1">
-                Only delivery address can be updated below:
+                Delivery details:
               </div>
+              {!currentUser?.phone && (
+                <div>
+                  <label htmlFor="checkout-phone" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                    Delivery phone number *
+                  </label>
+                  <input
+                    id="checkout-phone"
+                    type="tel"
+                    required
+                    value={delivery.phone}
+                    onChange={(e) => updateField('phone', e.target.value)}
+                    placeholder="10-digit mobile number"
+                    className="field-input rounded-sm px-3 py-2 text-sm tabular-nums"
+                  />
+                  {fieldErrors.phone && (
+                    <p className="mt-1 text-xs text-[var(--danger)]">{fieldErrors.phone}</p>
+                  )}
+                </div>
+              )}
               <div>
                 <label htmlFor="address" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
                   Full street address *
@@ -653,6 +763,40 @@ export function CartDrawer({
                 </div>
               </div>
 
+              {/* Optional Delivery Tip (up to ₹50) */}
+              <fieldset className="pt-2 space-y-2">
+                <legend className="text-xs font-medium text-[var(--ink-secondary)]">
+                  Optional delivery tip (your choice, max ₹{MAX_TIP_AMOUNT})
+                </legend>
+                <div className="flex flex-wrap gap-1.5">
+                  {[0, 10, 20, 30, 50].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setTipAmount(amt)}
+                      aria-pressed={tipAmount === amt}
+                      className={`px-3 py-1.5 rounded-sm text-xs tabular-nums font-medium cursor-pointer transition-colors ${
+                        tipAmount === amt
+                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                          : 'border border-[var(--line-strong)] text-[var(--ink-secondary)] hover:border-[var(--accent)]'
+                      }`}
+                    >
+                      {amt === 0 ? 'No tip' : `₹${amt}`}
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    min={0}
+                    max={MAX_TIP_AMOUNT}
+                    value={tipAmount}
+                    onChange={(e) => setTipAmount(clampTip(e.target.value))}
+                    aria-label="Custom tip amount in rupees"
+                    placeholder="0–50"
+                    className="field-input w-20 rounded-sm px-2.5 py-1 text-xs tabular-nums"
+                  />
+                </div>
+              </fieldset>
+
               <fieldset className="pt-2 space-y-2">
                 <legend className="text-xs font-medium text-[var(--ink-secondary)] mb-1">
                   Payment method (Cash on Delivery only)
@@ -704,10 +848,16 @@ export function CartDrawer({
               </div>
               <div className="flex justify-between text-[var(--ink-secondary)]">
                 <span>{t.cart.shipping}</span>
-                <span className="tabular-nums">
-                  {totals.shipping === 0 ? t.cart.free : formatINR(totals.shipping)}
+                <span className="tabular-nums font-medium text-[var(--success)]">
+                  {t.cart.free} (₹0)
                 </span>
               </div>
+              {totals.tip > 0 && (
+                <div className="flex justify-between text-[var(--ink-secondary)]">
+                  <span>Delivery tip</span>
+                  <span className="tabular-nums">{formatINR(totals.tip)}</span>
+                </div>
+              )}
               <div className="flex justify-between pt-2 border-t border-[var(--line)] font-bold text-[var(--ink-primary)]">
                 <span>{t.cart.total}</span>
                 <span className="tabular-nums text-[var(--accent)]">{formatINR(totals.total)}</span>
@@ -736,13 +886,20 @@ export function CartDrawer({
                 type="submit"
                 form="bag-auth-form"
                 disabled={authBusy}
-                className="gold-button w-full rounded-sm py-3 text-xs font-semibold cursor-pointer"
+                className="gold-button w-full inline-flex items-center justify-center gap-2 rounded-sm py-3 text-xs font-semibold cursor-pointer"
               >
-                {authBusy
-                  ? 'Please wait…'
-                  : authMode === 'signup'
-                  ? 'Create account & continue to checkout'
-                  : 'Login & continue to checkout'}
+                <GoogleGlyph />
+                <span>
+                  {authBusy
+                    ? 'Opening Google sign-in…'
+                    : authMode === 'signup'
+                    ? 'Continue with Google'
+                    : authMode === 'dukan_signup'
+                    ? 'Register Dukan with Google'
+                    : authMode === 'dukan_login'
+                    ? 'Dukan Login with Google'
+                    : 'Login with Google'}
+                </span>
               </button>
             ) : (
               <button

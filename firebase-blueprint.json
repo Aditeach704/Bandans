@@ -1,0 +1,167 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Bandana's Agarbatti storefront product catalog item with MRP, optional USP, variants, and stock.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["agarbatti", "dhoop", "dhuno", "puja"] },
+        "price": { "type": "number" },
+        "usp": { "type": "number" },
+        "priceOptions": { "type": "array" },
+        "pack": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 800 },
+        "image": { "type": "string", "maxLength": 500000 },
+        "stock": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "price", "pack", "description", "image", "stock"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile for customer, dukandar (shopkeeper), staff, or admin accounts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "role": { "type": "string", "enum": ["customer", "dukandar", "staff", "admin"] },
+        "verified": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "shopName": { "type": "string", "maxLength": 120 },
+        "shopAddress": { "type": "string", "maxLength": 240 },
+        "gstNumber": { "type": "string", "maxLength": 32 },
+        "defaultAddress": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "email", "phone", "role", "verified", "active", "createdAt", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Admin-managed allowlist mapping a staff member email key to staff permissions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "email", "phone", "active", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer or Dukandar COD order with locked account details, free shipping, and optional tip up to ₹50.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customer": { "type": "object" },
+        "orderMode": { "type": "string", "enum": ["retail", "dukan", "wholesale"] },
+        "priceType": { "type": "string", "enum": ["MRP", "USP"] },
+        "items": { "type": "array" },
+        "rawSubtotal": { "type": "number" },
+        "bulkDiscount": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "shipping": { "type": "number" },
+        "tip": { "type": "number" },
+        "total": { "type": "number" },
+        "status": { "type": "string", "enum": ["New", "Confirmed", "Packed", "Out for delivery", "Delivered", "Cancelled"] },
+        "paymentMethod": { "type": "string", "enum": ["cod", "online"] },
+        "paymentStatus": { "type": "string", "enum": ["Pending", "Paid", "Failed", "Refunded"] },
+        "delivery": { "type": "object" },
+        "assignedTo": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "customer", "orderMode", "priceType", "items", "rawSubtotal", "bulkDiscount", "subtotal", "shipping", "tip", "total", "status", "paymentMethod", "paymentStatus", "delivery", "assignedTo", "createdAt", "updatedAt"]
+    },
+    "OrderTracking": {
+      "title": "OrderTracking",
+      "description": "Public non-PII fulfillment status projection for order ID lookup.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["New", "Confirmed", "Packed", "Out for delivery", "Delivered", "Cancelled"] },
+        "paymentStatus": { "type": "string", "enum": ["Pending", "Paid", "Failed", "Refunded"] },
+        "itemCount": { "type": "number" },
+        "total": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "status", "paymentStatus", "itemCount", "total", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Public product rating and review submitted by a signed-in verified user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productName": { "type": "string", "maxLength": 120 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "verifiedBuyer": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "userId", "userName", "rating", "comment", "verifiedBuyer", "createdAt"]
+    },
+    "AdminNotification": {
+      "title": "AdminNotification",
+      "description": "Real-time alert delivered to Admin when orders are placed, updated, or delivered.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["order_completed", "order_placed", "order_updated"] },
+        "orderId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "message": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "actorName": { "type": "string", "maxLength": 100 },
+        "actorRole": { "type": "string", "enum": ["customer", "dukandar", "staff", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "read": { "type": "boolean" }
+      },
+      "required": ["id", "type", "orderId", "message", "actorName", "actorRole", "createdAt", "read"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Public storefront catalog; writable only by admins."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles (PII isolated to owner, staff, and admin)."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Admin role marker docs writable only by bootstrapped admin."
+    },
+    "/staff_invites/{emailKey}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Admin-managed staff allowlist keyed by sanitized lowercase email."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer and Dukandar COD orders with owner/staff/admin PII protection."
+    },
+    "/order_tracking/{orderId}": {
+      "schema": { "$ref": "#/entities/OrderTracking" },
+      "description": "Non-PII public order tracking status projection."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Public product reviews authored by signed-in verified users."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AdminNotification" },
+      "description": "Admin notification inbox for order placements and completions."
+    }
+  }
+}

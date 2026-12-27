@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Lock, MapPin, Save, UserCheck } from 'lucide-react';
 import type { UserAddress, UserProfile } from '../types';
-import { changeMyPassword, updateMyProfile } from '../utils/api';
+import { updateMyProfile } from '../utils/api';
 
 interface ProfileSecuritySectionProps {
   user: UserProfile;
@@ -28,11 +28,6 @@ export function ProfileSecuritySection({
   const [phone, setPhone] = useState(user.phone);
   const [addr, setAddr] = useState<UserAddress>(user.defaultAddress || EMPTY_ADDRESS);
   const [savingProfile, setSavingProfile] = useState(false);
-
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [savingPassword, setSavingPassword] = useState(false);
 
   useEffect(() => {
     setName(user.name);
@@ -71,35 +66,6 @@ export function ProfileSecuritySection({
       onNotify(err instanceof Error ? err.message : 'Could not update profile.', true);
     } finally {
       setSavingProfile(false);
-    }
-  }
-
-  async function handleChangePassword(e: FormEvent) {
-    e.preventDefault();
-    if (!currentPassword) {
-      onNotify('Enter your current password.', true);
-      return;
-    }
-    if (newPassword.length < 8) {
-      onNotify('New password must be at least 8 characters long.', true);
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      onNotify('New password and confirmation do not match.', true);
-      return;
-    }
-
-    setSavingPassword(true);
-    try {
-      const res = await changeMyPassword({ currentPassword, newPassword });
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      onNotify(res.notice || 'Password updated successfully.');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not update password.', true);
-    } finally {
-      setSavingPassword(false);
     }
   }
 
@@ -226,72 +192,22 @@ export function ProfileSecuritySection({
         </div>
       </form>
 
-      <form onSubmit={handleChangePassword} className="surface-card rounded-xl p-6 space-y-5">
+      <div className="surface-card rounded-xl p-6 space-y-4 h-fit">
         <div className="flex items-center gap-2.5 border-b border-[var(--line)] pb-3">
           <Lock size={18} className="text-[var(--accent)]" aria-hidden="true" />
           <div>
             <h2 className="font-display text-2xl font-medium text-[var(--ink-primary)]">
               Account Security
             </h2>
-            <p className="text-xs text-[var(--ink-muted)]">
-              Update your password. Other signed-in devices will be signed out.
-            </p>
+            <p className="text-xs text-[var(--ink-muted)]">Protected by Google Sign-In</p>
           </div>
         </div>
-
-        <label className="block space-y-1.5">
-          <span className="text-xs font-medium text-[var(--ink-secondary)]">Current password</span>
-          <input
-            type="password"
-            required
-            autoComplete="current-password"
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            className="field-input rounded-lg px-3.5 py-2.5 text-sm"
-          />
-        </label>
-
-        <label className="block space-y-1.5">
-          <span className="text-xs font-medium text-[var(--ink-secondary)]">
-            New password (min 8 characters)
-          </span>
-          <input
-            type="password"
-            required
-            minLength={8}
-            autoComplete="new-password"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            className="field-input rounded-lg px-3.5 py-2.5 text-sm"
-          />
-        </label>
-
-        <label className="block space-y-1.5">
-          <span className="text-xs font-medium text-[var(--ink-secondary)]">
-            Confirm new password
-          </span>
-          <input
-            type="password"
-            required
-            minLength={8}
-            autoComplete="new-password"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            className="field-input rounded-lg px-3.5 py-2.5 text-sm"
-          />
-        </label>
-
-        <div className="pt-1">
-          <button
-            type="submit"
-            disabled={savingPassword}
-            className="gold-button inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-medium cursor-pointer"
-          >
-            <Lock size={15} aria-hidden="true" />
-            <span>{savingPassword ? 'Updating...' : 'Update password'}</span>
-          </button>
-        </div>
-      </form>
+        <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
+          Your sign-in for <strong className="text-[var(--ink-primary)]">{user.email}</strong> is
+          managed directly through your Google Account. To change your password or enable two-step
+          verification, update your settings in Google Account Security.
+        </p>
+      </div>
     </div>
   );
 }

@@ -25,7 +25,7 @@ import { StaffDashboardView } from './components/StaffDashboardView';
 import { AdminDashboardView } from './components/AdminDashboardView';
 
 const CART_STORAGE_KEY = 'bandana_cart_v1';
-const THEME_STORAGE_KEY = 'bandana_theme_v1';
+const THEME_STORAGE_KEY = 'bandana_theme_v2';
 const LANG_STORAGE_KEY = 'bandana_lang_v1';
 
 function readInitialCart(): CartItem[] {
@@ -42,9 +42,9 @@ function readInitialCart(): CartItem[] {
 function readInitialTheme(): ThemeMode {
   try {
     const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return raw === 'dark' ? 'dark' : 'light';
+    return raw === 'light' ? 'light' : 'dark';
   } catch {
-    return 'light';
+    return 'dark';
   }
 }
 
@@ -61,10 +61,12 @@ function readInitialLang(): LanguageCode {
 function resolveRouteFromPath(pathname: string): {
   view: AppView;
   lockedRole?: 'staff' | 'admin';
+  initialRole?: UserRole;
 } {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/staff-login') return { view: 'auth', lockedRole: 'staff' };
   if (clean === '/admin-login') return { view: 'auth', lockedRole: 'admin' };
+  if (clean === '/dukan-login') return { view: 'auth', initialRole: 'dukandar' };
   return { view: 'home' };
 }
 
@@ -81,7 +83,7 @@ export default function App() {
     initialRoute.lockedRole
   );
   const [authInitialRole, setAuthInitialRole] = useState<UserRole>(
-    initialRoute.lockedRole || 'customer'
+    initialRoute.lockedRole || initialRoute.initialRole || 'customer'
   );
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -155,7 +157,7 @@ export default function App() {
       const route = resolveRouteFromPath(window.location.pathname);
       setView(route.view);
       setLockedAuthRole(route.lockedRole);
-      setAuthInitialRole(route.lockedRole || 'customer');
+      setAuthInitialRole(route.lockedRole || route.initialRole || 'customer');
     };
     window.addEventListener('popstate', onPopState);
     return () => {
@@ -199,7 +201,10 @@ export default function App() {
     }
   }, [cart]);
 
-  const hydratedCart = useMemo(() => hydrateCart(cart, products), [cart, products]);
+  const hydratedCart = useMemo(
+    () => hydrateCart(cart, products, currentUser?.role),
+    [cart, products, currentUser?.role]
+  );
   const cartCount = useMemo(() => getCartCount(cart), [cart]);
 
   const toggleTheme = () => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));

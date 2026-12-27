@@ -464,6 +464,12 @@ export function StaffDashboardView({
                               {order.shipping === 0 ? 'Free' : formatINR(order.shipping)}
                             </span>
                           </div>
+                          {(order.tip ?? 0) > 0 && (
+                            <div className="flex justify-between text-[#b8a3a7]">
+                              <span>Delivery tip</span>
+                              <span className="tabular-nums">{formatINR(order.tip || 0)}</span>
+                            </div>
+                          )}
                           <div className="flex justify-between text-sm font-semibold text-[#fff7ec] pt-1">
                             <span>Total payable</span>
                             <span className="tabular-nums text-[#e6cb91]">

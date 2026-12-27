@@ -44,6 +44,7 @@ import {
   removeProductPhoto,
   saveProduct,
   setStaffActive,
+  syncSeedProductsToFirestore,
   updateStaffOrder,
   uploadProductPhoto,
 } from '../utils/api';
@@ -126,7 +127,10 @@ export function AdminDashboardView({
   const [savingProd, setSavingProd] = useState(false);
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
 
-  // Staff creation form
+  // Product sync state
+  const [syncingSeeds, setSyncingSeeds] = useState(false);
+
+  // Staff creation form (Google email invite — no password needed)
   const [newStaff, setNewStaff] = useState({
     name: '',
     email: '',
@@ -361,17 +365,36 @@ export function AdminDashboardView({
     }
   };
 
+  const handleSyncStarterProducts = async () => {
+    setSyncingSeeds(true);
+    try {
+      const synced = await syncSeedProductsToFirestore();
+      onProductsChange(synced);
+      onNotify(`Synced ${synced.length} products to Firebase cloud database.`);
+      refreshDashboard();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not sync starter products.', true);
+    } finally {
+      setSyncingSeeds(false);
+    }
+  };
+
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreatingStaff(true);
     try {
-      const staff = await createStaffMember(newStaff);
-      setStaffList((prev) => [staff, ...prev]);
+      const staff = await createStaffMember({
+        name: newStaff.name,
+        email: newStaff.email,
+        phone: newStaff.phone,
+        password: '',
+      });
+      setStaffList((prev) => [staff, ...prev.filter((s) => s.id !== staff.id)]);
       setNewStaff({ name: '', email: '', phone: '', password: '' });
-      onNotify(`Staff account created for ${staff.name}.`);
+      onNotify(`Staff access added for ${staff.email}. They can now sign in with Google.`);
       refreshDashboard();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not create staff account.', true);
+      onNotify(err instanceof Error ? err.message : 'Could not add staff account.', true);
     } finally {
       setCreatingStaff(false);
     }
@@ -697,19 +720,30 @@ export function AdminDashboardView({
         <div className="space-y-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm text-[#c9b7ba]">
-              Drag and drop an image onto any product card or click Upload photo. Max 5 MB.
+              Drag and drop an image onto any product card or click Upload photo. Syncs live via Firebase.
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setProdForm(BLANK_PRODUCT_FORM);
-                setShowProdForm(true);
-              }}
-              className="gold-button inline-flex items-center gap-2 rounded-sm px-4 py-2.5 text-xs font-semibold cursor-pointer self-start"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Add product</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start">
+              <button
+                type="button"
+                disabled={syncingSeeds}
+                onClick={handleSyncStarterProducts}
+                className="outline-button inline-flex items-center gap-2 rounded-sm px-4 py-2.5 text-xs font-medium cursor-pointer"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>{syncingSeeds ? 'Syncing…' : 'Sync 9 Starter Products'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setProdForm(BLANK_PRODUCT_FORM);
+                  setShowProdForm(true);
+                }}
+                className="gold-button inline-flex items-center gap-2 rounded-sm px-4 py-2.5 text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add product</span>
+              </button>
+            </div>
           </div>
 
           {lowStockTotal > 0 && (
@@ -1054,6 +1088,11 @@ export function AdminDashboardView({
                     </div>
                     <div className="pt-1 tabular-nums text-sm font-semibold text-[#fff7ec]">
                       {formatINR(order.total)}
+                      {(order.tip ?? 0) > 0 && (
+                        <span className="ml-2 text-[11px] font-normal text-[#e6cb91]">
+                          (incl. {formatINR(order.tip || 0)} tip)
+                        </span>
+                      )}
                     </div>
                     {!isCompleted && (
                       <button
@@ -1170,11 +1209,11 @@ export function AdminDashboardView({
             className="surface-card rounded-sm p-6 space-y-4 lg:col-span-5 h-fit"
           >
             <h2 className="font-display text-2xl font-medium text-[#fff7ec]">
-              Create staff account
+              Authorize staff Google email
             </h2>
             <p className="text-xs text-[#b8a3a7]">
-              Staff members sign in under Login as Staff to view orders, assign deliveries, and
-              update statuses.
+              Enter the staff member&apos;s Google email. They sign in securely with Google at{' '}
+              <code className="text-[#e6cb91]">/staff-login</code> — no password needed.
             </p>
             <div>
               <label htmlFor="new-st-name" className="block text-xs text-[#decbc8] mb-1">
@@ -1191,7 +1230,7 @@ export function AdminDashboardView({
             </div>
             <div>
               <label htmlFor="new-st-email" className="block text-xs text-[#decbc8] mb-1">
-                Email address *
+                Google email address *
               </label>
               <input
                 id="new-st-email"
@@ -1199,6 +1238,7 @@ export function AdminDashboardView({
                 required
                 value={newStaff.email}
                 onChange={(e) => setNewStaff((s) => ({ ...s, email: e.target.value }))}
+                placeholder="staffname@gmail.com"
                 className="field-input rounded-sm px-3 py-2 text-sm"
               />
             </div>
@@ -1214,26 +1254,12 @@ export function AdminDashboardView({
                 className="field-input rounded-sm px-3 py-2 text-sm tabular-nums"
               />
             </div>
-            <div>
-              <label htmlFor="new-st-pass" className="block text-xs text-[#decbc8] mb-1">
-                Initial password * (min 8 chars)
-              </label>
-              <input
-                id="new-st-pass"
-                type="password"
-                required
-                minLength={8}
-                value={newStaff.password}
-                onChange={(e) => setNewStaff((s) => ({ ...s, password: e.target.value }))}
-                className="field-input rounded-sm px-3 py-2 text-sm"
-              />
-            </div>
             <button
               type="submit"
               disabled={creatingStaff}
               className="gold-button w-full rounded-sm py-2.5 text-xs font-semibold cursor-pointer"
             >
-              {creatingStaff ? 'Creating…' : 'Create staff login'}
+              {creatingStaff ? 'Saving…' : 'Authorize staff email'}
             </button>
           </form>
 
@@ -1307,7 +1333,12 @@ export function AdminDashboardView({
             <tbody className="divide-y divide-[#d9b875]/10">
               {users.map((u) => (
                 <tr key={u.id}>
-                  <td className="py-3 px-5 font-medium text-[#fff7ec]">{u.name}</td>
+                  <td className="py-3 px-5 font-medium text-[#fff7ec]">
+                    <div>{u.name}</div>
+                    {u.shopName && (
+                      <div className="text-xs text-[#e6cb91]">Dukan: {u.shopName}</div>
+                    )}
+                  </td>
                   <td className="py-3 px-4 text-xs text-[#c9b7ba]">
                     <div>{u.email}</div>
                     <div className="tabular-nums">{u.phone || '—'}</div>
@@ -1352,7 +1383,7 @@ export function AdminDashboardView({
               <div className="flex justify-between gap-4">
                 <span className="text-[#b8a3a7]">Shipping rule</span>
                 <span className="tabular-nums text-[#fff7ec]">
-                  ₹{settings.flatShippingFee} below ₹{settings.freeShippingThreshold}
+                  Free shipping on all orders (₹0) · Optional tip up to ₹50
                 </span>
               </div>
               <div className="flex justify-between gap-4">
@@ -1370,29 +1401,25 @@ export function AdminDashboardView({
 
           <div className="surface-card rounded-sm p-6 space-y-4 text-sm">
             <h2 className="font-display text-2xl font-medium text-[#fff7ec]">
-              Server secrets readiness
+              Firebase Cloud Sync &amp; Domain
             </h2>
             <p className="text-xs text-[#b8a3a7]">
-              Configure private credentials through AI Studio Secrets or environment variables
-              — never paste private keys into the browser.
+              Orders, Dukan USP accounts, reviews, and products sync live across every phone and
+              computer through Firebase Cloud Firestore — no Node server or .env file required.
             </p>
             <div className="space-y-2.5 text-xs">
               <div className="flex items-center justify-between border-b border-[#d9b875]/10 pb-2">
-                <span>ADMIN_EMAIL / ADMIN_PASSWORD</span>
-                <span className="text-[#e6cb91]">
-                  {settings.secretsStatus.adminEnvConfigured ? 'Configured' : 'Using claimed account'}
-                </span>
+                <span>Firebase Project</span>
+                <span className="text-[#e6cb91] font-medium">organic-portal-zdrm3</span>
               </div>
               <div className="flex items-center justify-between border-b border-[#d9b875]/10 pb-2">
-                <span>STAFF_EMAIL / STAFF_PASSWORD</span>
-                <span className="text-[#e6cb91]">
-                  {settings.secretsStatus.staffEnvConfigured ? 'Configured' : 'Managed in Admin Panel'}
-                </span>
+                <span>Authentication</span>
+                <span className="text-[#e6cb91]">Google Sign-In (verified)</span>
               </div>
               <div className="flex items-center justify-between">
-                <span>SMTP_HOST / SMTP_USER / SMTP_PASS</span>
-                <span className="text-[#e6cb91]">
-                  {settings.secretsStatus.smtpConfigured ? 'Configured' : 'Not configured yet'}
+                <span>Custom domain setup</span>
+                <span className="text-[#e6cb91] text-right">
+                  Add bandanaagarbatti.in in Authorized Domains
                 </span>
               </div>
             </div>

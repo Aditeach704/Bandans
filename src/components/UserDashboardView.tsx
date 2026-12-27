@@ -46,7 +46,9 @@ export function UserDashboardView({
       <div className="flex flex-col gap-5 border-b border-[#d9b875]/18 pb-7 md:flex-row md:items-end md:justify-between">
         <div className="space-y-1.5">
           <div className="text-xs tracking-[0.08em] text-[#d9b875]">
-            Customer Dashboard · Active account
+            {user.role === 'dukandar'
+              ? `Dukan / Shopkeeper Dashboard · USP Pricing${user.shopName ? ` · ${user.shopName}` : ''}`
+              : 'Customer Dashboard · Active account'}
           </div>
           <h1 className="font-display text-4xl font-medium text-[#fff7ec]">
             Welcome, {user.name}
@@ -178,6 +180,9 @@ export function UserDashboardView({
                       Deliver to: {order.delivery.recipient}, {order.delivery.city}{' '}
                       {order.delivery.pin}
                     </div>
+                    {(order.tip ?? 0) > 0 && (
+                      <div>Delivery tip: {formatINR(order.tip || 0)}</div>
+                    )}
                     <div className="pt-1 text-base font-semibold tabular-nums text-[#e6cb91]">
                       Total: {formatINR(order.total)}
                     </div>

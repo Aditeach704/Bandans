@@ -175,6 +175,12 @@ export function TrackOrderView({ initialOrderId = '' }: TrackOrderViewProps) {
                     {order.shipping === 0 ? 'Free' : formatINR(order.shipping)}
                   </span>
                 </div>
+                {(order.tip ?? 0) > 0 && (
+                  <div className="flex justify-between text-[#b8a3a7]">
+                    <span>Delivery tip</span>
+                    <span className="tabular-nums">{formatINR(order.tip || 0)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between font-semibold text-[#fff7ec] pt-1">
                   <span>Total</span>
                   <span className="tabular-nums text-[#e6cb91]">{formatINR(order.total)}</span>

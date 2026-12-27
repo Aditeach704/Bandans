@@ -133,13 +133,13 @@ export const BRAND_INFO = {
   wordmark: "Bandana's®",
   founded: 1994,
   founder: 'Madan Mohan Ghatak',
-  region: '26/1 Swami Abhaynanda Lane, Kolkata / Bhadreswar, Hooghly · 712124',
+  region: '8/2 Sarkar Para Lane, Bhadreswar, Hooghly · Near Malgudam',
   email: 'bandanasugandhidhup@gmail.com',
   facebook: 'Bandana Sugandhi Agarbatti',
   devCredit: 'Made by Silence Devs',
   devPhone: '+91 6290514708',
-  freeShippingThreshold: 499,
-  flatShippingFee: 40,
+  freeShippingThreshold: 0,
+  flatShippingFee: 0,
 };
 
 export const FAQ_ITEMS = [
@@ -161,7 +161,11 @@ export const FAQ_ITEMS = [
   },
   {
     q: 'How much is shipping?',
-    a: 'Orders below ₹499 carry a flat ₹40 delivery charge. Orders of ₹499 or more qualify for free shipping.',
+    a: 'All shipping is completely free (₹0) on every order. If you wish, you may optionally add a delivery tip up to ₹50 at checkout.',
+  },
+  {
+    q: 'How do Dukandar (Shopkeeper) accounts get USP pricing?',
+    a: 'Choose Dukan Registration in the login/signup section. Once signed in through Dukan Login, every product automatically shows USP shopkeeper prices instead of MRP.',
   },
   {
     q: 'How can I track an order?',

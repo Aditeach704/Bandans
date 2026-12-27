@@ -56,7 +56,7 @@ export function StoryView({ onExplore }: { onExplore: () => void }) {
           },
           {
             title: '02. Honest Catalogue',
-            body: 'Direct prices in Indian Rupees with Cash on Delivery and free shipping above ₹499.',
+            body: 'Direct prices in Indian Rupees (plus special USP pricing for registered Dukan shopkeepers), Cash on Delivery, free shipping on every order, and an optional delivery tip up to ₹50.',
           },
           {
             title: '03. Ready for Real Photos',

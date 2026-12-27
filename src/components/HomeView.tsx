@@ -20,6 +20,8 @@ import {
   formatProductPriceDisplay,
   getAllowedPrices,
   getCategoryLabel,
+  getDukandarPrice,
+  isDukandarRole,
   LOW_STOCK_THRESHOLD,
 } from '../utils/storeLogic';
 import { TRANSLATIONS } from '../utils/i18n';
@@ -63,6 +65,7 @@ export function HomeView({
   onNotify,
 }: HomeViewProps) {
   const t = TRANSLATIONS[lang];
+  const isDukandar = isDukandarRole(currentUser?.role);
   const [category, setCategory] = useState<ProductCategory | 'all'>('all');
   const [query, setQuery] = useState('');
   const [addedId, setAddedId] = useState<string | null>(null);
@@ -344,9 +347,19 @@ export function HomeView({
                           {product.name}
                         </button>
                       </h3>
-                      <span className="tabular-nums text-base font-bold text-[var(--accent)] shrink-0">
-                        {formatProductPriceDisplay(product)}
-                      </span>
+                      <div className="text-right shrink-0">
+                        <span className="tabular-nums text-base font-bold text-[var(--accent)]">
+                          {formatProductPriceDisplay(product, currentUser?.role)}
+                        </span>
+                        {isDukandar && (
+                          <div className="text-[11px] tabular-nums text-[var(--ink-muted)]">
+                            <span className="line-through mr-1">
+                              {formatProductPriceDisplay(product)}
+                            </span>
+                            <span className="font-semibold text-[var(--accent-gold)]">USP</span>
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     {avgRating && (
@@ -383,7 +396,7 @@ export function HomeView({
                                   : 'border border-[var(--line-strong)] text-[var(--ink-secondary)] hover:border-[var(--accent)]'
                               }`}
                             >
-                              {formatINR(opt)}
+                              {formatINR(isDukandar ? getDukandarPrice(opt, product) : opt)}
                             </button>
                           );
                         })}
@@ -409,8 +422,10 @@ export function HomeView({
                         ) : (
                           <span>
                             {product.stock > 0
-                              ? hasVariants
-                                ? `${t.catalog.addToBag} · ${formatINR(chosenPrice)}`
+                              ? hasVariants || isDukandar
+                                ? `${t.catalog.addToBag} · ${formatINR(
+                                    isDukandar ? getDukandarPrice(chosenPrice, product) : chosenPrice
+                                  )}${isDukandar ? ' USP' : ''}`
                                 : t.catalog.addToBag
                               : t.catalog.soldOut}
                           </span>

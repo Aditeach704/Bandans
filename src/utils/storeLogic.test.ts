@@ -4,9 +4,11 @@ import {
   calculateLinePricing,
   calculateTotals,
   clampQuantity,
+  clampTip,
   csvEscape,
   detectOrderMode,
   filterProducts,
+  getDukandarPrice,
   getLowStockSummary,
   getWholesaleDiscountPercent,
   hydrateCart,
@@ -86,16 +88,36 @@ test('no bulk or wholesale discounts are applied at any quantity', () => {
   assert.equal(clampQuantity(999), 50);
 });
 
-test('calculateTotals computes retail subtotal and ₹40 shipping under ₹499', () => {
-  const under = calculateTotals([{ lineTotal: 120, rawLineTotal: 120, savings: 0 }]);
-  assert.equal(under.bulkDiscount, 0);
-  assert.equal(under.subtotal, 120);
-  assert.equal(under.shipping, 40);
-  assert.equal(under.total, 160);
+test('calculateTotals gives free shipping on all orders and clamps optional tip to ₹0–₹50', () => {
+  const base = calculateTotals([{ lineTotal: 120, rawLineTotal: 120, savings: 0 }]);
+  assert.equal(base.bulkDiscount, 0);
+  assert.equal(base.subtotal, 120);
+  assert.equal(base.shipping, 0);
+  assert.equal(base.tip, 0);
+  assert.equal(base.total, 120);
 
-  const over = calculateTotals([{ lineTotal: 600, rawLineTotal: 600, savings: 0 }]);
-  assert.equal(over.shipping, 0);
-  assert.equal(over.total, 600);
+  const tipped = calculateTotals([{ lineTotal: 120, rawLineTotal: 120, savings: 0 }], 25);
+  assert.equal(tipped.shipping, 0);
+  assert.equal(tipped.tip, 25);
+  assert.equal(tipped.total, 145);
+
+  const capped = calculateTotals([{ lineTotal: 120, rawLineTotal: 120, savings: 0 }], 99);
+  assert.equal(capped.tip, 50);
+  assert.equal(capped.total, 170);
+
+  assert.equal(clampTip(-10), 0);
+  assert.equal(clampTip(50), 50);
+  assert.equal(clampTip(75), 50);
+});
+
+test('dukandar accounts get USP pricing lower than MRP in hydrateCart', () => {
+  const cart = upsertCartItem([], 'yellow-pack', 2, 20);
+  const customerLines = hydrateCart(cart, SAMPLE, 'customer');
+  const dukanLines = hydrateCart(cart, SAMPLE, 'dukandar');
+  assert.equal(customerLines[0].unitPrice, 20);
+  assert.equal(dukanLines[0].unitPrice, getDukandarPrice(20, SAMPLE[0]));
+  assert.ok(dukanLines[0].unitPrice < customerLines[0].unitPrice);
+  assert.ok(dukanLines[0].savings > 0);
 });
 
 test('getLowStockSummary separates out-of-stock and low-stock products', () => {
