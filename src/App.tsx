@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import type {
   AppView,
   CartItem,
+  Coupon,
+  CustomerNotification,
   LanguageCode,
   Order,
   Product,
@@ -10,13 +12,24 @@ import type {
   UserProfile,
   UserRole,
 } from './types';
-import { fetchMe, fetchProducts, fetchReviews, logoutSession, openSafeEventSource } from './utils/api';
+import {
+  fetchCoupons,
+  fetchMe,
+  fetchMyCustomerNotifications,
+  fetchProducts,
+  fetchReviews,
+  logoutSession,
+  markCustomerNotificationsRead,
+  openSafeEventSource,
+  updateMyWishlist,
+} from './utils/api';
 import { getCartCount, hydrateCart, setCartItemQuantity, upsertCartItem } from './utils/storeLogic';
 import { Header } from './components/Header';
 import { Footer } from './components/Footer';
 import { HomeView } from './components/HomeView';
 import { ProductModal } from './components/ProductModal';
 import { CartDrawer } from './components/CartDrawer';
+import { InvoiceModal } from './components/InvoiceModal';
 import { FaqView, StoryView } from './components/StoryFaqView';
 import { TrackOrderView } from './components/TrackOrderView';
 import { AuthView } from './components/AuthView';
@@ -27,6 +40,19 @@ import { AdminDashboardView } from './components/AdminDashboardView';
 const CART_STORAGE_KEY = 'bandana_cart_v1';
 const THEME_STORAGE_KEY = 'bandana_theme_v2';
 const LANG_STORAGE_KEY = 'bandana_lang_v1';
+const WISHLIST_STORAGE_KEY = 'bandana_wishlist_v1';
+const RECENT_STORAGE_KEY = 'bandana_recent_v1';
+
+function readInitialStringArray(key: string): string[] {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 function readInitialCart(): CartItem[] {
   try {
@@ -98,6 +124,11 @@ export default function App() {
   const [cartInitialStep, setCartInitialStep] = useState<'bag' | 'checkout'>('bag');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [trackedOrderId, setTrackedOrderId] = useState('');
+  const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null);
+  const [wishlist, setWishlist] = useState<string[]>(() => readInitialStringArray(WISHLIST_STORAGE_KEY));
+  const [recentlyViewed, setRecentlyViewed] = useState<string[]>(() => readInitialStringArray(RECENT_STORAGE_KEY));
+  const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const [customerNotifications, setCustomerNotifications] = useState<CustomerNotification[]>([]);
   const [toast, setToast] = useState<{ message: string; isError?: boolean } | null>(null);
 
   const showToast = (message: string, isError = false) => {
@@ -127,12 +158,21 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchProducts(), fetchMe(), fetchReviews().catch(() => [] as Review[])])
-      .then(([list, me, revList]) => {
+    Promise.all([
+      fetchProducts(),
+      fetchMe(),
+      fetchReviews().catch(() => [] as Review[]),
+      fetchCoupons().catch(() => [] as Coupon[]),
+    ])
+      .then(([list, me, revList, couponList]) => {
         if (!active) return;
         setProducts(Array.isArray(list) ? list : []);
         setCurrentUser(me);
+        if (me?.wishlist && Array.isArray(me.wishlist)) {
+          setWishlist((prev) => Array.from(new Set([...me.wishlist!, ...prev])));
+        }
         setReviews(Array.isArray(revList) ? revList : []);
+        setCoupons(Array.isArray(couponList) ? couponList : []);
         setLoadError('');
         const route = resolveRouteFromPath(window.location.pathname);
         if (route.lockedRole === 'admin' && me?.role === 'admin') {
@@ -200,6 +240,61 @@ export default function App() {
       // Ignore storage quota errors in restricted contexts.
     }
   }, [cart]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(wishlist));
+    } catch {
+      // Ignore storage quota errors in restricted contexts.
+    }
+  }, [wishlist]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(recentlyViewed));
+    } catch {
+      // Ignore storage quota errors in restricted contexts.
+    }
+  }, [recentlyViewed]);
+
+  // Load & stream live customer order status alerts (Packed / Out for delivery / Delivered)
+  useEffect(() => {
+    if (!currentUser) {
+      setCustomerNotifications([]);
+      return;
+    }
+    let initialLoaded = false;
+    const seenIds = new Set<string>();
+    fetchMyCustomerNotifications()
+      .then((list) => {
+        list.forEach((n) => seenIds.add(n.id));
+        setCustomerNotifications(list);
+        initialLoaded = true;
+      })
+      .catch(() => {
+        initialLoaded = true;
+      });
+
+    return openSafeEventSource('/api/customer/notifications/stream', {
+      'notification:created': (event) => {
+        try {
+          const payload = JSON.parse(event.data) as { notification?: CustomerNotification };
+          const incoming = payload.notification;
+          if (!incoming) return;
+          const isNew = initialLoaded && !seenIds.has(incoming.id) && !incoming.read;
+          seenIds.add(incoming.id);
+          setCustomerNotifications((prev) =>
+            prev.some((n) => n.id === incoming.id) ? prev : [incoming, ...prev]
+          );
+          if (isNew) {
+            showToast(incoming.message);
+          }
+        } catch {
+          // Ignore malformed event.
+        }
+      },
+    });
+  }, [currentUser?.id]);
 
   const hydratedCart = useMemo(
     () => hydrateCart(cart, products, currentUser?.role),
@@ -311,6 +406,35 @@ export default function App() {
     handleNavigate('track');
   };
 
+  const handleSelectProduct = (product: Product) => {
+    setSelectedProduct(product);
+    setRecentlyViewed((prev) => [product.id, ...prev.filter((id) => id !== product.id)].slice(0, 6));
+  };
+
+  const handleToggleWishlist = (productId: string) => {
+    const exists = wishlist.includes(productId);
+    const next = exists ? wishlist.filter((id) => id !== productId) : [productId, ...wishlist];
+    setWishlist(next);
+    showToast(exists ? 'Removed from favorites.' : 'Saved to favorites.');
+    if (currentUser) {
+      updateMyWishlist(next)
+        .then((updated) => setCurrentUser(updated))
+        .catch(() => {
+          // Keep local wishlist even if sync temporarily fails.
+        });
+    }
+  };
+
+  const handleMarkCustomerAlertsRead = async () => {
+    try {
+      await markCustomerNotificationsRead();
+      setCustomerNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      showToast('Order updates marked as read.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not mark updates read.', true);
+    }
+  };
+
   const handleReviewAdded = (review: Review) => {
     setReviews((prev) => (prev.some((r) => r.id === review.id) ? prev : [review, ...prev]));
   };
@@ -373,98 +497,126 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--bg-page)] text-[var(--ink-primary)]">
-      <Header
-        activeView={view}
-        cartCount={cartCount}
-        currentUser={currentUser}
-        lang={lang}
-        theme={theme}
-        onChangeLang={setLang}
-        onToggleTheme={toggleTheme}
-        onNavigate={handleNavigate}
-        onOpenCart={() => {
-          setCartInitialStep('bag');
-          setCartOpen(true);
-        }}
-      />
+      <div className={`flex min-h-screen flex-col ${invoiceOrder ? 'print:hidden' : ''}`}>
+        <Header
+          activeView={view}
+          cartCount={cartCount}
+          currentUser={currentUser}
+          lang={lang}
+          theme={theme}
+          onChangeLang={setLang}
+          onToggleTheme={toggleTheme}
+          onNavigate={handleNavigate}
+          onOpenCart={() => {
+            setCartInitialStep('bag');
+            setCartOpen(true);
+          }}
+        />
 
-      <main className="flex-1">
-        {view === 'home' && (
-          <HomeView
-            products={products}
-            reviews={reviews}
-            currentUser={currentUser}
-            lang={lang}
-            loading={loading}
-            loadError={loadError}
-            onAddToCart={handleAddToCart}
-            onSelectProduct={(product) => setSelectedProduct(product)}
-            onNavigateStory={() => handleNavigate('story')}
-            onNavigateManage={handleOpenAdmin}
-            onReviewDeleted={handleReviewDeleted}
-            onNotify={showToast}
-          />
-        )}
-        {view === 'story' && <StoryView onExplore={() => handleNavigate('home')} />}
-        {view === 'track' && <TrackOrderView initialOrderId={trackedOrderId} />}
-        {view === 'faq' && (
-          <FaqView
-            onTrackOrder={() => handleNavigate('track')}
-            onOpenManage={handleOpenAdmin}
-          />
-        )}
-        {view === 'auth' && (
-          <AuthView
-            key={authInitialRole}
-            initialRole={authInitialRole}
-            lang={lang}
-            theme={theme}
-            onChangeLang={setLang}
-            onToggleTheme={toggleTheme}
-            onAuthenticated={handleAuthenticated}
-            onNotify={showToast}
-          />
-        )}
-        {view === 'account' && currentUser && (
-          <UserDashboardView
-            user={currentUser}
-            onUserUpdated={setCurrentUser}
-            onLogout={handleLogout}
-            onExplore={() => handleNavigate('home')}
-            onTrackOrder={handleTrackOrder}
-            onNotify={showToast}
-          />
-        )}
-        {view === 'staff' &&
-          currentUser &&
-          (currentUser.role === 'staff' || currentUser.role === 'admin') && (
-            <StaffDashboardView
+        <main className="flex-1">
+          {view === 'home' && (
+            <HomeView
+              products={products}
+              reviews={reviews}
+              currentUser={currentUser}
+              lang={lang}
+              loading={loading}
+              loadError={loadError}
+              wishlist={wishlist}
+              recentlyViewed={recentlyViewed}
+              onToggleWishlist={handleToggleWishlist}
+              onAddToCart={handleAddToCart}
+              onSelectProduct={handleSelectProduct}
+              onNavigateStory={() => handleNavigate('story')}
+              onNavigateManage={handleOpenAdmin}
+              onReviewDeleted={handleReviewDeleted}
+              onNotify={showToast}
+            />
+          )}
+          {view === 'story' && <StoryView onExplore={() => handleNavigate('home')} />}
+          {view === 'track' && (
+            <TrackOrderView
+              initialOrderId={trackedOrderId}
+              currentUser={currentUser}
+              onOpenInvoice={setInvoiceOrder}
+              onNotify={showToast}
+            />
+          )}
+          {view === 'faq' && (
+            <FaqView
+              onTrackOrder={() => handleNavigate('track')}
+              onOpenManage={handleOpenAdmin}
+            />
+          )}
+          {view === 'auth' && (
+            <AuthView
+              key={authInitialRole}
+              initialRole={authInitialRole}
+              lang={lang}
+              theme={theme}
+              onChangeLang={setLang}
+              onToggleTheme={toggleTheme}
+              onAuthenticated={handleAuthenticated}
+              onNotify={showToast}
+            />
+          )}
+          {view === 'account' && currentUser && (
+            <UserDashboardView
               user={currentUser}
+              products={products}
+              wishlist={wishlist}
+              notifications={customerNotifications}
+              onMarkNotificationsRead={handleMarkCustomerAlertsRead}
+              onToggleWishlist={handleToggleWishlist}
+              onSelectProduct={handleSelectProduct}
+              onAddToCart={handleAddToCart}
+              onOpenInvoice={setInvoiceOrder}
               onUserUpdated={setCurrentUser}
+              onLogout={handleLogout}
+              onExplore={() => handleNavigate('home')}
+              onTrackOrder={handleTrackOrder}
+              onNotify={showToast}
+            />
+          )}
+          {view === 'staff' &&
+            currentUser &&
+            (currentUser.role === 'staff' || currentUser.role === 'admin') && (
+              <StaffDashboardView
+                user={currentUser}
+                onOpenInvoice={setInvoiceOrder}
+                onUserUpdated={setCurrentUser}
+                onLogout={handleLogout}
+                onNotify={showToast}
+              />
+            )}
+          {view === 'admin' && currentUser?.role === 'admin' && (
+            <AdminDashboardView
+              user={currentUser}
+              products={products}
+              coupons={coupons}
+              onCouponsChange={setCoupons}
+              onProductsChange={setProducts}
+              onOpenInvoice={setInvoiceOrder}
+              onUserUpdated={setCurrentUser}
+              onNavigateStore={() => handleNavigate('home')}
               onLogout={handleLogout}
               onNotify={showToast}
             />
           )}
-        {view === 'admin' && currentUser?.role === 'admin' && (
-          <AdminDashboardView
-            user={currentUser}
-            products={products}
-            onProductsChange={setProducts}
-            onUserUpdated={setCurrentUser}
-            onNavigateStore={() => handleNavigate('home')}
-            onLogout={handleLogout}
-            onNotify={showToast}
-          />
-        )}
-      </main>
+        </main>
 
-      <Footer onNavigate={handleNavigate} currentUser={currentUser} lang={lang} />
+        <Footer onNavigate={handleNavigate} currentUser={currentUser} lang={lang} />
+      </div>
 
       <ProductModal
         product={selectedProduct}
+        allProducts={products}
         reviews={reviews}
         currentUser={currentUser}
         lang={lang}
+        wishlist={wishlist}
+        onToggleWishlist={handleToggleWishlist}
+        onSelectProduct={handleSelectProduct}
         onClose={() => setSelectedProduct(null)}
         onAddToCart={handleAddToCart}
         onBuyNow={handleBuyNow}
@@ -478,8 +630,11 @@ export default function App() {
         open={cartOpen}
         initialStep={cartInitialStep}
         lines={hydratedCart}
+        allProducts={products}
+        coupons={coupons}
         currentUser={currentUser}
         lang={lang}
+        onAddToCart={handleAddToCart}
         onClose={() => {
           setCartOpen(false);
           setCartInitialStep('bag');
@@ -488,13 +643,22 @@ export default function App() {
         onClearCart={handleClearCart}
         onAuthenticated={(user) => {
           setCurrentUser(user);
+          if (user.wishlist && user.wishlist.length > 0) {
+            setWishlist((prev) => Array.from(new Set([...user.wishlist!, ...prev])));
+          }
           showToast(`Welcome, ${user.name}!`);
         }}
-        onOrderPlaced={handleOrderPlaced}
+        onOrderPlaced={(order, updatedUser) => {
+          if (updatedUser) setCurrentUser(updatedUser);
+          handleOrderPlaced(order);
+        }}
+        onOpenInvoice={setInvoiceOrder}
         onTrackOrder={handleTrackOrder}
       />
 
-      {toastNode}
+      <InvoiceModal order={invoiceOrder} onClose={() => setInvoiceOrder(null)} />
+
+      <div className="print:hidden">{toastNode}</div>
     </div>
   );
 }

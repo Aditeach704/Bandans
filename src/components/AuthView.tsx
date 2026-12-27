@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Moon, ShieldCheck, Sun, UserCheck, Users } from 'lucide-react';
 import type { LanguageCode, ThemeMode, UserProfile, UserRole } from '../types';
-import { BOOTSTRAPPED_ADMIN_EMAIL, signInWithGoogleAccount, type GoogleSignInMode } from '../utils/api';
+import { BOOTSTRAPPED_ADMIN_EMAILS, signInWithGoogleAccount, type GoogleSignInMode } from '../utils/api';
 import { TRANSLATIONS } from '../utils/i18n';
 
 function GoogleGlyph() {
@@ -369,9 +369,12 @@ export function AuthView({
                 <div className="surface-subtle rounded-sm border border-[var(--line)] p-4 text-xs leading-relaxed text-[var(--ink-secondary)] space-y-1.5">
                   {portal === 'admin_login' && (
                     <p>
-                      Authorized owner account:{' '}
-                      <strong className="text-[var(--accent-gold)]">{BOOTSTRAPPED_ADMIN_EMAIL}</strong>.
-                      Sign in with Google to open the live Admin dashboard.
+                      Authorized owner accounts:{' '}
+                      <strong className="text-[var(--accent-gold)]">
+                        {BOOTSTRAPPED_ADMIN_EMAILS.join(' · ')}
+                      </strong>
+                      . Sign in with Google to open the live Admin dashboard (or any Admin email
+                      added by them).
                     </p>
                   )}
                   {portal === 'staff_login' && (

@@ -41,11 +41,22 @@ service cloud.firestore {
     function isBootstrappedAdmin() {
       return isVerified()
         && request.auth.token.email is string
-        && request.auth.token.email.lower() == 'aditeach704@gmail.com';
+        && request.auth.token.email.lower() in [
+          'aditeach704@gmail.com',
+          'madanmohanghatak173@gmail.com'
+        ];
+    }
+
+    function isInvitedAdmin() {
+      return isVerified()
+        && request.auth.token.email is string
+        && exists(/databases/$(database)/documents/admin_invites/$(emailKey(request.auth.token.email)))
+        && get(/databases/$(database)/documents/admin_invites/$(emailKey(request.auth.token.email))).data.active == true;
     }
 
     function isAdmin() {
       return isBootstrappedAdmin()
+        || isInvitedAdmin()
         || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
@@ -95,15 +106,19 @@ service cloud.firestore {
         && del.notes is string && del.notes.size() <= 300;
     }
 
+    function couponDiscountOf(data) {
+      return ('couponDiscount' in data && data.couponDiscount is number) ? data.couponDiscount : 0;
+    }
+
     // -------------------------------------------------------------------------
     // Entity Validation Blueprints
     // -------------------------------------------------------------------------
     function isValidProduct(data, productId) {
       return data.keys().hasAll(['id', 'name', 'category', 'price', 'pack', 'description', 'image', 'stock', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'category', 'price', 'usp', 'priceOptions', 'pack', 'description', 'image', 'stock', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'category', 'price', 'usp', 'priceOptions', 'pack', 'description', 'image', 'stock', 'isCombo', 'bundleItems', 'updatedAt'])
         && data.id == productId
         && isValidString(data.name, 2, 120)
-        && data.category in ['agarbatti', 'dhoop', 'dhuno', 'puja']
+        && data.category in ['agarbatti', 'dhoop', 'dhuno', 'puja', 'combo']
         && data.price is number && data.price > 0 && data.price <= 100000
         && (!('usp' in data) || (data.usp is number && data.usp > 0 && data.usp <= data.price))
         && (!('priceOptions' in data) || (data.priceOptions is list && data.priceOptions.size() >= 1 && data.priceOptions.size() <= 10 && data.priceOptions[0] is number))
@@ -111,12 +126,14 @@ service cloud.firestore {
         && data.description is string && data.description.size() <= 800
         && data.image is string && data.image.size() <= 500000
         && data.stock is number && data.stock >= 0 && data.stock <= 1000000
+        && (!('isCombo' in data) || data.isCombo is bool)
+        && isOptionalString(data, 'bundleItems', 300)
         && isValidTimestamp(data.updatedAt);
     }
 
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['id', 'name', 'email', 'phone', 'role', 'verified', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'email', 'phone', 'role', 'verified', 'active', 'shopName', 'shopAddress', 'gstNumber', 'defaultAddress', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'email', 'phone', 'role', 'verified', 'active', 'shopName', 'shopAddress', 'gstNumber', 'defaultAddress', 'wishlist', 'createdAt', 'updatedAt'])
         && data.id == userId
         && isValidString(data.name, 2, 100)
         && isValidString(data.email, 5, 160)
@@ -128,19 +145,100 @@ service cloud.firestore {
         && isOptionalString(data, 'shopAddress', 240)
         && isOptionalString(data, 'gstNumber', 32)
         && (!('defaultAddress' in data) || isValidAddress(data.defaultAddress))
+        && (!('wishlist' in data) || (data.wishlist is list && data.wishlist.size() <= 100))
         && isValidTimestamp(data.createdAt)
         && isValidTimestamp(data.updatedAt);
     }
 
     function isValidStaffInvite(data, inviteId) {
       return data.keys().hasAll(['id', 'name', 'email', 'phone', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'email', 'phone', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'email', 'phone', 'department', 'active', 'createdAt', 'updatedAt'])
         && data.id == inviteId
         && isValidString(data.name, 2, 100)
         && isValidString(data.email, 5, 160)
         && emailKey(data.email) == inviteId
         && data.phone is string && data.phone.size() <= 20
+        && (!('department' in data) || data.department in ['manufacturer', 'delivery', 'manager'])
         && data.active is bool
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdminInvite(data, inviteId) {
+      return data.keys().hasAll(['id', 'name', 'email', 'active', 'addedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'email', 'phone', 'active', 'addedBy', 'createdAt', 'updatedAt'])
+        && data.id == inviteId
+        && isValidString(data.name, 2, 100)
+        && isValidString(data.email, 5, 160)
+        && emailKey(data.email) == inviteId
+        && isOptionalString(data, 'phone', 20)
+        && isValidString(data.addedBy, 3, 160)
+        && data.active is bool
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidManufacturingLog(data, logId) {
+      return data.keys().hasAll(['id', 'date', 'productName', 'quantity', 'unit', 'unitCost', 'totalCost', 'notes', 'loggedByUid', 'loggedByName', 'loggedByEmail', 'createdAt'])
+        && data.keys().hasOnly(['id', 'date', 'productId', 'productName', 'quantity', 'unit', 'unitCost', 'totalCost', 'notes', 'loggedByUid', 'loggedByName', 'loggedByEmail', 'createdAt'])
+        && data.id == logId
+        && data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isOptionalString(data, 'productId', 128)
+        && isValidString(data.productName, 1, 140)
+        && data.quantity is number && data.quantity > 0 && data.quantity <= 1000000
+        && data.unit in ['pcs', 'packs', 'boxes', 'kg']
+        && data.unitCost is number && data.unitCost >= 0 && data.unitCost <= 100000
+        && data.totalCost is number && data.totalCost >= 0 && data.totalCost <= 100000000
+        && data.notes is string && data.notes.size() <= 400
+        && isValidId(data.loggedByUid)
+        && isValidString(data.loggedByName, 1, 100)
+        && isValidString(data.loggedByEmail, 5, 160)
+        && isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDeliveryLog(data, logId) {
+      return data.keys().hasAll(['id', 'date', 'itemsSummary', 'deliveredQty', 'pendingQty', 'timeTakenMinutes', 'moneyCollected', 'paymentMode', 'notes', 'loggedByUid', 'loggedByName', 'loggedByEmail', 'createdAt'])
+        && data.keys().hasOnly(['id', 'date', 'orderId', 'recipientName', 'itemsSummary', 'deliveredQty', 'pendingQty', 'timeTakenMinutes', 'moneyCollected', 'paymentMode', 'notes', 'loggedByUid', 'loggedByName', 'loggedByEmail', 'createdAt'])
+        && data.id == logId
+        && data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isOptionalString(data, 'orderId', 64)
+        && isOptionalString(data, 'recipientName', 120)
+        && isValidString(data.itemsSummary, 1, 300)
+        && data.deliveredQty is number && data.deliveredQty >= 0 && data.deliveredQty <= 1000000
+        && data.pendingQty is number && data.pendingQty >= 0 && data.pendingQty <= 1000000
+        && data.timeTakenMinutes is number && data.timeTakenMinutes >= 0 && data.timeTakenMinutes <= 10000
+        && data.moneyCollected is number && data.moneyCollected >= 0 && data.moneyCollected <= 100000000
+        && data.paymentMode in ['cash', 'upi', 'mixed']
+        && data.notes is string && data.notes.size() <= 400
+        && isValidId(data.loggedByUid)
+        && isValidString(data.loggedByName, 1, 100)
+        && isValidString(data.loggedByEmail, 5, 160)
+        && isValidTimestamp(data.createdAt);
+    }
+
+    function isValidManagerReport(data, reportId) {
+      return data.keys().hasAll(['id', 'date', 'periodLabel', 'totalRevenue', 'cashCollected', 'manufacturingCost', 'extraExpenses', 'totalProfit', 'totalManufacturedUnits', 'totalDeliveredQty', 'totalLeftToDeliver', 'totalDeliveryMinutes', 'totalOrders', 'deliveredOrders', 'pendingOrders', 'notes', 'status', 'sentByUid', 'sentByName', 'sentByEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'date', 'periodLabel', 'totalRevenue', 'cashCollected', 'manufacturingCost', 'extraExpenses', 'totalProfit', 'totalManufacturedUnits', 'totalDeliveredQty', 'totalLeftToDeliver', 'totalDeliveryMinutes', 'totalOrders', 'deliveredOrders', 'pendingOrders', 'notes', 'status', 'sentByUid', 'sentByName', 'sentByEmail', 'createdAt', 'updatedAt'])
+        && data.id == reportId
+        && data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isValidString(data.periodLabel, 1, 80)
+        && data.totalRevenue is number && data.totalRevenue >= 0 && data.totalRevenue <= 1000000000
+        && data.cashCollected is number && data.cashCollected >= 0 && data.cashCollected <= 1000000000
+        && data.manufacturingCost is number && data.manufacturingCost >= 0 && data.manufacturingCost <= 1000000000
+        && data.extraExpenses is number && data.extraExpenses >= 0 && data.extraExpenses <= 1000000000
+        && data.totalProfit is number && data.totalProfit >= -1000000000 && data.totalProfit <= 1000000000
+        && data.totalManufacturedUnits is number && data.totalManufacturedUnits >= 0
+        && data.totalDeliveredQty is number && data.totalDeliveredQty >= 0
+        && data.totalLeftToDeliver is number && data.totalLeftToDeliver >= 0
+        && data.totalDeliveryMinutes is number && data.totalDeliveryMinutes >= 0
+        && data.totalOrders is number && data.totalOrders >= 0
+        && data.deliveredOrders is number && data.deliveredOrders >= 0
+        && data.pendingOrders is number && data.pendingOrders >= 0
+        && data.notes is string && data.notes.size() <= 1000
+        && data.status in ['Submitted', 'Reviewed']
+        && isValidId(data.sentByUid)
+        && isValidString(data.sentByName, 1, 100)
+        && isValidString(data.sentByEmail, 5, 160)
         && isValidTimestamp(data.createdAt)
         && isValidTimestamp(data.updatedAt);
     }
@@ -156,7 +254,7 @@ service cloud.firestore {
 
     function isValidOrder(data, orderId) {
       return data.keys().hasAll(['id', 'userId', 'customer', 'orderMode', 'priceType', 'items', 'rawSubtotal', 'bulkDiscount', 'subtotal', 'shipping', 'tip', 'total', 'status', 'paymentMethod', 'paymentStatus', 'delivery', 'assignedTo', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'userId', 'customer', 'orderMode', 'priceType', 'items', 'rawSubtotal', 'bulkDiscount', 'subtotal', 'shipping', 'tip', 'total', 'status', 'paymentMethod', 'paymentStatus', 'delivery', 'assignedTo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'customer', 'orderMode', 'priceType', 'items', 'rawSubtotal', 'bulkDiscount', 'subtotal', 'couponCode', 'couponDiscount', 'shipping', 'tip', 'total', 'status', 'paymentMethod', 'paymentStatus', 'delivery', 'assignedTo', 'createdAt', 'updatedAt'])
         && data.id == orderId
         && isValidId(data.userId)
         && isValidOrderCustomer(data.customer)
@@ -166,6 +264,8 @@ service cloud.firestore {
         && data.rawSubtotal is number && data.rawSubtotal >= 0 && data.rawSubtotal <= 10000000
         && data.bulkDiscount is number && data.bulkDiscount >= 0 && data.bulkDiscount <= 10000000
         && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 10000000
+        && isOptionalString(data, 'couponCode', 32)
+        && (!('couponDiscount' in data) || (data.couponDiscount is number && data.couponDiscount >= 0 && data.couponDiscount <= data.subtotal))
         && data.shipping is number && data.shipping == 0
         && data.tip is number && data.tip >= 0 && data.tip <= 50
         && data.total is number && data.total >= 0 && data.total <= 10000050
@@ -207,13 +307,52 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'type', 'orderId', 'message', 'actorName', 'actorRole', 'createdAt', 'read'])
         && data.keys().hasOnly(['id', 'type', 'orderId', 'message', 'actorName', 'actorRole', 'createdAt', 'read'])
         && data.id == notifId
-        && data.type in ['order_completed', 'order_placed', 'order_updated']
+        && data.type in ['order_completed', 'order_placed', 'order_updated', 'manager_report']
         && isValidId(data.orderId)
         && isValidString(data.message, 2, 400)
         && isValidString(data.actorName, 1, 100)
         && data.actorRole in ['customer', 'dukandar', 'staff', 'admin']
         && isValidTimestamp(data.createdAt)
         && data.read is bool;
+    }
+
+    function isValidCustomerNotification(data, notifId) {
+      return data.keys().hasAll(['id', 'userId', 'orderId', 'status', 'message', 'createdAt', 'read'])
+        && data.keys().hasOnly(['id', 'userId', 'orderId', 'status', 'message', 'createdAt', 'read'])
+        && data.id == notifId
+        && isValidId(data.userId)
+        && isValidId(data.orderId)
+        && data.status in ['New', 'Confirmed', 'Packed', 'Out for delivery', 'Delivered', 'Cancelled']
+        && isValidString(data.message, 2, 400)
+        && isValidTimestamp(data.createdAt)
+        && data.read is bool;
+    }
+
+    function isValidCoupon(data, couponId) {
+      return data.keys().hasAll(['code', 'title', 'discountType', 'value', 'minOrder', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'title', 'discountType', 'value', 'minOrder', 'active', 'updatedAt'])
+        && data.code == couponId
+        && couponId.matches('^[A-Z0-9_\\-]{3,24}$')
+        && isValidString(data.title, 2, 100)
+        && data.discountType in ['percent', 'flat']
+        && data.value is number && data.value > 0 && (
+          (data.discountType == 'percent' && data.value <= 60)
+          || (data.discountType == 'flat' && data.value <= 5000)
+        )
+        && data.minOrder is number && data.minOrder >= 0 && data.minOrder <= 100000
+        && data.active is bool
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStockAlert(data, alertId) {
+      return data.keys().hasAll(['id', 'productId', 'productName', 'contact', 'createdAt'])
+        && data.keys().hasOnly(['id', 'productId', 'productName', 'contact', 'userId', 'createdAt'])
+        && data.id == alertId
+        && isValidId(data.productId)
+        && isValidString(data.productName, 1, 120)
+        && isValidString(data.contact, 5, 160)
+        && (!('userId' in data) || isValidId(data.userId))
+        && isValidTimestamp(data.createdAt);
     }
 
     // -------------------------------------------------------------------------
@@ -236,12 +375,45 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
+    // Public Promo Coupons (Admin Write Only)
+    // -------------------------------------------------------------------------
+    match /coupons/{couponId} {
+      allow get: if isValidId(couponId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(couponId) && isValidCoupon(incoming(), couponId) && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(couponId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Back-in-Stock Alerts (Public Create, Staff/Admin Read & Delete)
+    // -------------------------------------------------------------------------
+    match /stock_alerts/{alertId} {
+      allow get, list: if isStaff();
+      allow create: if isValidId(alertId) && isValidStockAlert(incoming(), alertId) && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isStaff() && isValidId(alertId);
+    }
+
+    // -------------------------------------------------------------------------
     // Admins Marker Collection
     // -------------------------------------------------------------------------
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
       allow list: if isAdmin();
       allow create, update, delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Admin Allowlist (Keyed by sanitized lowercase email)
+    // -------------------------------------------------------------------------
+    match /admin_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && (
+        isAdmin() || (isVerified() && request.auth.token.email is string && emailKey(request.auth.token.email) == inviteId)
+      );
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(inviteId) && isValidAdminInvite(incoming(), inviteId) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(inviteId) && isValidAdminInvite(incoming(), inviteId) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'name', 'phone', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(inviteId);
     }
 
     // -------------------------------------------------------------------------
@@ -253,8 +425,53 @@ service cloud.firestore {
       );
       allow list: if isAdmin();
       allow create: if isAdmin() && isValidId(inviteId) && isValidStaffInvite(incoming(), inviteId) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(inviteId) && isValidStaffInvite(incoming(), inviteId) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'name', 'phone', 'updatedAt']);
+      allow update: if isAdmin() && isValidId(inviteId) && isValidStaffInvite(incoming(), inviteId) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'name', 'phone', 'department', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(inviteId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Staff Operations: Manufacturing Logs, Delivery Logs, Manager Reports
+    // -------------------------------------------------------------------------
+    match /manufacturing_logs/{logId} {
+      allow get, list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(logId)
+        && isValidManufacturingLog(incoming(), logId)
+        && incoming().loggedByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId) && (isAdmin() || (isStaff() && existing().loggedByUid == request.auth.uid));
+    }
+
+    match /delivery_logs/{logId} {
+      allow get, list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(logId)
+        && isValidDeliveryLog(incoming(), logId)
+        && incoming().loggedByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId) && (isAdmin() || (isStaff() && existing().loggedByUid == request.auth.uid));
+    }
+
+    match /manager_reports/{reportId} {
+      allow get, list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(reportId)
+        && isValidManagerReport(incoming(), reportId)
+        && incoming().sentByUid == request.auth.uid
+        && incoming().status == 'Submitted'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(reportId)
+        && isValidManagerReport(incoming(), reportId)
+        && incoming().id == existing().id
+        && incoming().sentByUid == existing().sentByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(reportId);
     }
 
     // -------------------------------------------------------------------------
@@ -275,7 +492,7 @@ service cloud.firestore {
         && incoming().active == true
         && (
           incoming().role in ['customer', 'dukandar']
-          || (incoming().role == 'admin' && isBootstrappedAdmin())
+          || (incoming().role == 'admin' && (isBootstrappedAdmin() || isInvitedAdmin()))
           || (incoming().role == 'staff' && exists(/databases/$(database)/documents/staff_invites/$(emailKey(request.auth.token.email))) && get(/databases/$(database)/documents/staff_invites/$(emailKey(request.auth.token.email))).data.active == true)
         );
 
@@ -287,15 +504,17 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Admin can manage active/role
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'shopName', 'shopAddress', 'gstNumber', 'defaultAddress', 'active', 'role', 'updatedAt']))
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'shopName', 'shopAddress', 'gstNumber', 'defaultAddress', 'wishlist', 'active', 'role', 'updatedAt']))
           || (
-            // Tier 2: Owner can edit personal/shop profile only (cannot escalate role/active/verified)
             isOwner(userId)
-            && incoming().role == existing().role
+            && (
+              (incoming().role == existing().role)
+              || (incoming().role == 'admin' && (isBootstrappedAdmin() || isInvitedAdmin()))
+              || (incoming().role == 'staff' && exists(/databases/$(database)/documents/staff_invites/$(emailKey(request.auth.token.email))) && get(/databases/$(database)/documents/staff_invites/$(emailKey(request.auth.token.email))).data.active == true)
+            )
             && incoming().active == existing().active
             && incoming().verified == existing().verified
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'shopName', 'shopAddress', 'gstNumber', 'defaultAddress', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'shopName', 'shopAddress', 'gstNumber', 'defaultAddress', 'wishlist', 'role', 'updatedAt'])
           )
         );
 
@@ -318,7 +537,7 @@ service cloud.firestore {
         && incoming().paymentStatus == 'Pending'
         && incoming().shipping == 0
         && incoming().tip >= 0 && incoming().tip <= 50
-        && incoming().total == incoming().subtotal + incoming().shipping + incoming().tip
+        && incoming().total == incoming().subtotal - couponDiscountOf(incoming()) + incoming().shipping + incoming().tip
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
@@ -350,10 +569,17 @@ service cloud.firestore {
         && incoming().delivery == existing().delivery
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'assignedTo', 'updatedAt'])
         && (
-          isAdmin()
-          || (isStaff() && !(existing().status in ['Delivered', 'Cancelled']))
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'assignedTo', 'updatedAt'])
+            && (isAdmin() || (isStaff() && !(existing().status in ['Delivered', 'Cancelled'])))
+          )
+          || (
+            existing().userId == request.auth.uid
+            && existing().status in ['New', 'Confirmed']
+            && incoming().status == 'Cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
         );
 
       allow delete: if isAdmin() && isValidId(orderId);
@@ -373,14 +599,23 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/orders/$(orderId))
         && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid;
-      allow update: if isStaff()
+      allow update: if isVerified()
         && isValidId(orderId)
         && isValidOrderTracking(incoming(), orderId)
         && incoming().orderId == existing().orderId
         && incoming().itemCount == existing().itemCount
         && incoming().total == existing().total
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt']);
+        && (
+          (isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt']))
+          || (
+            existing().status in ['New', 'Confirmed']
+            && incoming().status == 'Cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && exists(/databases/$(database)/documents/orders/$(orderId))
+            && get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid
+          )
+        );
       allow delete: if isAdmin() && isValidId(orderId);
     }
 
@@ -413,7 +648,7 @@ service cloud.firestore {
         && (
           isStaff()
           || (
-            incoming().type == 'order_placed'
+            incoming().type in ['order_placed', 'order_updated']
             && existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId))
             && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid
           )
@@ -428,6 +663,31 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
       allow delete: if isAdmin() && isValidId(notifId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Customer Order Status Alerts (Packed, Out for delivery, Delivered, etc.)
+    // -------------------------------------------------------------------------
+    match /customer_notifications/{notifId} {
+      allow get: if isValidId(notifId) && (isStaff() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isStaff() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isStaff()
+        && isValidId(notifId)
+        && isValidCustomerNotification(incoming(), notifId)
+        && incoming().createdAt == request.time
+        && incoming().read == false;
+      allow update: if isVerified()
+        && isValidId(notifId)
+        && existing().userId == request.auth.uid
+        && isValidCustomerNotification(incoming(), notifId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().orderId == existing().orderId
+        && incoming().status == existing().status
+        && incoming().message == existing().message
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isVerified() && isValidId(notifId) && (existing().userId == request.auth.uid || isAdmin());
     }
   }
 }

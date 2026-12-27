@@ -22,7 +22,7 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { BRAND_INFO, ORDER_STATUS_OPTIONS, PAYMENT_STATUS_OPTIONS, SEED_PRODUCTS } from '../data/seedCatalog';
+import { BRAND_INFO, ORDER_STATUS_OPTIONS, PAYMENT_STATUS_OPTIONS, SEED_COUPONS, SEED_PRODUCTS } from '../data/seedCatalog';
 import {
   auth,
   db,
@@ -32,12 +32,20 @@ import {
   OperationType,
 } from '../firebase';
 import type {
+  AdminInvite,
   AdminNotification,
   AdminSettings,
   AdminSummary,
   AdminUserRow,
   AuthBootstrapStatus,
+  Coupon,
+  CustomerNotification,
   DeliveryDetails,
+  DeliveryLog,
+  DeliveryPaymentMode,
+  ManagerReport,
+  ManufacturingLog,
+  ManufacturingUnit,
   Order,
   OrderLineItem,
   OrderStatus,
@@ -46,15 +54,20 @@ import type {
   Product,
   ProductCategory,
   Review,
+  StaffDepartment,
+  StaffMemberProfile,
   StaffSummary,
+  StockAlert,
   UserAddress,
   UserProfile,
   UserRole,
 } from '../types';
 import {
   calculateTotals,
+  canCancelOrder,
   clampQuantity,
   clampTip,
+  computeCouponDiscount,
   csvEscape,
   generateOrderId,
   getDukandarPrice,
@@ -66,15 +79,31 @@ import {
 } from './storeLogic';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'aditeach704@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAILS = [
+  'aditeach704@gmail.com',
+  'madanmohanghatak173@gmail.com',
+] as const;
+
+export function isPrimaryAdminEmail(email: string): boolean {
+  const clean = email.trim().toLowerCase();
+  return (BOOTSTRAPPED_ADMIN_EMAILS as readonly string[]).includes(clean);
+}
 
 const COL_PRODUCTS = 'products';
 const COL_USERS = 'users';
 const COL_ADMINS = 'admins';
+const COL_ADMIN_INVITES = 'admin_invites';
 const COL_STAFF_INVITES = 'staff_invites';
 const COL_ORDERS = 'orders';
 const COL_ORDER_TRACKING = 'order_tracking';
 const COL_REVIEWS = 'reviews';
 const COL_NOTIFICATIONS = 'notifications';
+const COL_CUSTOMER_NOTIFICATIONS = 'customer_notifications';
+const COL_COUPONS = 'coupons';
+const COL_STOCK_ALERTS = 'stock_alerts';
+const COL_MANUFACTURING_LOGS = 'manufacturing_logs';
+const COL_DELIVERY_LOGS = 'delivery_logs';
+const COL_MANAGER_REPORTS = 'manager_reports';
 
 function emailToKey(email: string): string {
   return email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
@@ -116,6 +145,9 @@ function mapUserDoc(id: string, data: Record<string, unknown>): UserProfile {
     ...(data.defaultAddress && typeof data.defaultAddress === 'object'
       ? { defaultAddress: data.defaultAddress as UserAddress }
       : {}),
+    ...(Array.isArray(data.wishlist)
+      ? { wishlist: data.wishlist.filter((v): v is string => typeof v === 'string') }
+      : {}),
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
   };
@@ -132,6 +164,10 @@ function mapOrderDoc(id: string, data: Record<string, unknown>): Order {
     rawSubtotal: Number(data.rawSubtotal ?? data.subtotal ?? 0),
     bulkDiscount: Number(data.bulkDiscount ?? 0),
     subtotal: Number(data.subtotal ?? 0),
+    ...(typeof data.couponCode === 'string' && data.couponCode ? { couponCode: data.couponCode } : {}),
+    ...(typeof data.couponDiscount === 'number' && data.couponDiscount > 0
+      ? { couponDiscount: data.couponDiscount }
+      : {}),
     shipping: Number(data.shipping ?? 0),
     tip: Number(data.tip ?? 0),
     total: Number(data.total ?? 0),
@@ -159,7 +195,44 @@ function mapProductDoc(id: string, data: Record<string, unknown>): Product {
     description: String(data.description || ''),
     image: String(data.image || ''),
     stock: Number(data.stock ?? 0),
+    ...(data.isCombo === true ? { isCombo: true } : {}),
+    ...(typeof data.bundleItems === 'string' && data.bundleItems ? { bundleItems: data.bundleItems } : {}),
     updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+function mapCustomerNotificationDoc(id: string, data: Record<string, unknown>): CustomerNotification {
+  return {
+    id,
+    userId: String(data.userId || ''),
+    orderId: String(data.orderId || ''),
+    status: (data.status as OrderStatus) || 'New',
+    message: String(data.message || ''),
+    createdAt: toIsoString(data.createdAt),
+    read: Boolean(data.read),
+  };
+}
+
+function mapCouponDoc(id: string, data: Record<string, unknown>): Coupon {
+  return {
+    code: String(data.code || id).toUpperCase(),
+    title: String(data.title || ''),
+    discountType: data.discountType === 'flat' ? 'flat' : 'percent',
+    value: Number(data.value ?? 0),
+    minOrder: Number(data.minOrder ?? 0),
+    active: data.active !== false,
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+function mapStockAlertDoc(id: string, data: Record<string, unknown>): StockAlert {
+  return {
+    id,
+    productId: String(data.productId || ''),
+    productName: String(data.productName || ''),
+    contact: String(data.contact || ''),
+    ...(typeof data.userId === 'string' && data.userId ? { userId: data.userId } : {}),
+    createdAt: toIsoString(data.createdAt),
   };
 }
 
@@ -187,6 +260,88 @@ function mapNotificationDoc(id: string, data: Record<string, unknown>): AdminNot
     actorRole: (data.actorRole as UserRole) || 'customer',
     createdAt: toIsoString(data.createdAt),
     read: Boolean(data.read),
+  };
+}
+
+function mapAdminInviteDoc(id: string, data: Record<string, unknown>): AdminInvite {
+  const email = String(data.email || '');
+  return {
+    id,
+    name: String(data.name || ''),
+    email,
+    phone: String(data.phone || ''),
+    active: data.active !== false,
+    addedBy: String(data.addedBy || ''),
+    isPrimary: isPrimaryAdminEmail(email),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+function mapManufacturingLogDoc(id: string, data: Record<string, unknown>): ManufacturingLog {
+  return {
+    id,
+    date: String(data.date || ''),
+    ...(typeof data.productId === 'string' && data.productId ? { productId: data.productId } : {}),
+    productName: String(data.productName || ''),
+    quantity: Number(data.quantity ?? 0),
+    unit: (data.unit as ManufacturingUnit) || 'pcs',
+    unitCost: Number(data.unitCost ?? 0),
+    totalCost: Number(data.totalCost ?? 0),
+    notes: String(data.notes || ''),
+    loggedByUid: String(data.loggedByUid || ''),
+    loggedByName: String(data.loggedByName || ''),
+    loggedByEmail: String(data.loggedByEmail || ''),
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+function mapDeliveryLogDoc(id: string, data: Record<string, unknown>): DeliveryLog {
+  return {
+    id,
+    date: String(data.date || ''),
+    ...(typeof data.orderId === 'string' && data.orderId ? { orderId: data.orderId } : {}),
+    ...(typeof data.recipientName === 'string' && data.recipientName
+      ? { recipientName: data.recipientName }
+      : {}),
+    itemsSummary: String(data.itemsSummary || ''),
+    deliveredQty: Number(data.deliveredQty ?? 0),
+    pendingQty: Number(data.pendingQty ?? 0),
+    timeTakenMinutes: Number(data.timeTakenMinutes ?? 0),
+    moneyCollected: Number(data.moneyCollected ?? 0),
+    paymentMode: (data.paymentMode as DeliveryPaymentMode) || 'cash',
+    notes: String(data.notes || ''),
+    loggedByUid: String(data.loggedByUid || ''),
+    loggedByName: String(data.loggedByName || ''),
+    loggedByEmail: String(data.loggedByEmail || ''),
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+function mapManagerReportDoc(id: string, data: Record<string, unknown>): ManagerReport {
+  return {
+    id,
+    date: String(data.date || ''),
+    periodLabel: String(data.periodLabel || 'Daily Summary'),
+    totalRevenue: Number(data.totalRevenue ?? 0),
+    cashCollected: Number(data.cashCollected ?? 0),
+    manufacturingCost: Number(data.manufacturingCost ?? 0),
+    extraExpenses: Number(data.extraExpenses ?? 0),
+    totalProfit: Number(data.totalProfit ?? 0),
+    totalManufacturedUnits: Number(data.totalManufacturedUnits ?? 0),
+    totalDeliveredQty: Number(data.totalDeliveredQty ?? 0),
+    totalLeftToDeliver: Number(data.totalLeftToDeliver ?? 0),
+    totalDeliveryMinutes: Number(data.totalDeliveryMinutes ?? 0),
+    totalOrders: Number(data.totalOrders ?? 0),
+    deliveredOrders: Number(data.deliveredOrders ?? 0),
+    pendingOrders: Number(data.pendingOrders ?? 0),
+    notes: String(data.notes || ''),
+    status: data.status === 'Reviewed' ? 'Reviewed' : 'Submitted',
+    sentByUid: String(data.sentByUid || ''),
+    sentByName: String(data.sentByName || ''),
+    sentByEmail: String(data.sentByEmail || ''),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
   };
 }
 
@@ -339,6 +494,58 @@ export function openSafeEventSource(
           console.error('Notifications live sync error:', error);
         }
       );
+    } else if (url === '/api/customer/notifications/stream') {
+      const q = query(
+        collection(db, COL_CUSTOMER_NOTIFICATIONS),
+        where('userId', '==', fbUser.uid),
+        limit(40)
+      );
+      unsub = onSnapshot(
+        q,
+        (snap) => {
+          for (const change of snap.docChanges()) {
+            if (change.type === 'added') {
+              const notification = mapCustomerNotificationDoc(
+                change.doc.id,
+                change.doc.data() as Record<string, unknown>
+              );
+              emit('customer_notification:created', { notification });
+            }
+          }
+        },
+        (error) => {
+          console.error('Customer notifications live sync error:', error);
+        }
+      );
+    } else if (url === '/api/admin/reports/stream') {
+      const q = query(
+        collection(db, COL_MANAGER_REPORTS),
+        orderBy('createdAt', 'desc'),
+        limit(50)
+      );
+      unsub = onSnapshot(
+        q,
+        (snap) => {
+          for (const change of snap.docChanges()) {
+            if (change.type === 'added') {
+              const report = mapManagerReportDoc(
+                change.doc.id,
+                change.doc.data() as Record<string, unknown>
+              );
+              emit('report:created', { report });
+            } else if (change.type === 'modified') {
+              const report = mapManagerReportDoc(
+                change.doc.id,
+                change.doc.data() as Record<string, unknown>
+              );
+              emit('report:updated', { report });
+            }
+          }
+        },
+        (error) => {
+          console.error('Manager reports live sync error:', error);
+        }
+      );
     }
   });
 
@@ -382,6 +589,8 @@ export async function syncSeedProductsToFirestore(): Promise<Product[]> {
     if (Array.isArray(p.priceOptions) && p.priceOptions.length > 0) {
       payload.priceOptions = p.priceOptions;
     }
+    if (p.isCombo) payload.isCombo = true;
+    if (p.bundleItems) payload.bundleItems = p.bundleItems.slice(0, 300);
     batch.set(doc(db, COL_PRODUCTS, p.id), payload, { merge: true });
   }
   try {
@@ -402,6 +611,8 @@ export async function saveProduct(input: {
   pack: string;
   stock: number;
   description: string;
+  isCombo?: boolean;
+  bundleItems?: string;
 }): Promise<Product> {
   await requireRole('admin');
   const cleanName = input.name.trim().slice(0, 120);
@@ -439,6 +650,8 @@ export async function saveProduct(input: {
   };
   if (usp !== undefined) payload.usp = usp;
   if (allowedOptions) payload.priceOptions = allowedOptions;
+  if (input.category === 'combo' || input.isCombo) payload.isCombo = true;
+  if (input.bundleItems?.trim()) payload.bundleItems = input.bundleItems.trim().slice(0, 300);
 
   try {
     await setDoc(doc(db, COL_PRODUCTS, id), payload);
@@ -453,6 +666,8 @@ export async function saveProduct(input: {
       stock,
       description: String(payload.description),
       image: existingImage,
+      ...(payload.isCombo ? { isCombo: true } : {}),
+      ...(payload.bundleItems ? { bundleItems: String(payload.bundleItems) } : {}),
       updatedAt: new Date().toISOString(),
     };
   } catch (error) {
@@ -624,7 +839,9 @@ export async function placeOrder(input: {
   delivery: DeliveryDetails;
   paymentMethod: PaymentMethod;
   tip?: number;
-}): Promise<{ order: Order; notice: string }> {
+  couponCode?: string;
+  saveProfileAddress?: boolean;
+}): Promise<{ order: Order; notice: string; updatedUser?: UserProfile }> {
   const user = await requireProfile();
   if (input.paymentMethod === 'online') {
     throw new Error('Online payment is currently unavailable. Please use Cash on Delivery.');
@@ -686,6 +903,19 @@ export async function placeOrder(input: {
     throw new Error(Object.values(validation.errors)[0] || 'Check delivery address fields.');
   }
 
+  const prelimSubtotal = Math.round(items.reduce((s, i) => s + i.lineTotal, 0) * 100) / 100;
+  let appliedCoupon: Coupon | null = null;
+  let couponDiscount = 0;
+  if (input.couponCode && input.couponCode.trim()) {
+    const cleanCode = input.couponCode.trim().toUpperCase();
+    const allCoupons = await fetchCoupons();
+    const found = allCoupons.find((c) => c.code === cleanCode && c.active);
+    if (found) {
+      couponDiscount = computeCouponDiscount(found, prelimSubtotal);
+      if (couponDiscount > 0) appliedCoupon = found;
+    }
+  }
+
   const safeTip = clampTip(input.tip);
   const { rawSubtotal, bulkDiscount, subtotal, shipping, tip, total } = calculateTotals(
     items.map((i) => ({
@@ -693,7 +923,8 @@ export async function placeOrder(input: {
       rawLineTotal: Math.round((i.baseUnitPrice ?? i.unitPrice) * i.quantity * 100) / 100,
       savings: i.savings ?? 0,
     })),
-    safeTip
+    safeTip,
+    couponDiscount
   );
 
   const orderId = generateOrderId();
@@ -701,7 +932,7 @@ export async function placeOrder(input: {
   const itemCount = items.reduce((s, i) => s + i.quantity, 0);
   const batch = writeBatch(db);
 
-  batch.set(doc(db, COL_ORDERS, orderId), {
+  const orderPayload: Record<string, unknown> = {
     id: orderId,
     userId: user.id,
     customer: {
@@ -725,7 +956,13 @@ export async function placeOrder(input: {
     assignedTo: '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
-  });
+  };
+  if (appliedCoupon && couponDiscount > 0) {
+    orderPayload.couponCode = appliedCoupon.code;
+    orderPayload.couponDiscount = couponDiscount;
+  }
+
+  batch.set(doc(db, COL_ORDERS, orderId), orderPayload);
 
   batch.set(doc(db, COL_ORDER_TRACKING, orderId), {
     orderId,
@@ -741,13 +978,37 @@ export async function placeOrder(input: {
     type: 'order_placed',
     orderId,
     message: `New ${useUsp ? 'Dukan USP ' : ''}COD order ${orderId} (₹${total}${
-      tip > 0 ? `, incl. ₹${tip} tip` : ''
-    }) placed by ${delivery.recipient}${user.shopName ? ` (${user.shopName})` : ''}.`.slice(0, 400),
+      appliedCoupon ? `, code ${appliedCoupon.code}` : ''
+    }${tip > 0 ? `, incl. ₹${tip} tip` : ''}) placed by ${delivery.recipient}${
+      user.shopName ? ` (${user.shopName})` : ''
+    }.`.slice(0, 400),
     actorName: user.name.slice(0, 100),
     actorRole: user.role,
     createdAt: serverTimestamp(),
     read: false,
   });
+
+  let updatedUser: UserProfile | undefined;
+  if (input.saveProfileAddress !== false && (!user.phone || !user.defaultAddress?.address)) {
+    const savedAddress: UserAddress = {
+      address: delivery.address,
+      city: delivery.city,
+      state: delivery.state,
+      pin: delivery.pin,
+      landmark: delivery.landmark,
+    };
+    batch.update(doc(db, COL_USERS, user.id), {
+      phone: user.phone || delivery.phone,
+      defaultAddress: savedAddress,
+      updatedAt: serverTimestamp(),
+    });
+    updatedUser = {
+      ...user,
+      phone: user.phone || delivery.phone,
+      defaultAddress: savedAddress,
+      updatedAt: new Date().toISOString(),
+    };
+  }
 
   try {
     await batch.commit();
@@ -766,6 +1027,9 @@ export async function placeOrder(input: {
     rawSubtotal,
     bulkDiscount,
     subtotal,
+    ...(appliedCoupon && couponDiscount > 0
+      ? { couponCode: appliedCoupon.code, couponDiscount }
+      : {}),
     shipping,
     tip,
     total,
@@ -780,9 +1044,8 @@ export async function placeOrder(input: {
 
   return {
     order,
-    notice: `Order placed with Cash on Delivery${
-      useUsp ? ' at Dukan USP pricing' : ''
-    }${tip > 0 ? ` (includes ₹${tip} delivery tip)` : ''}. Free shipping applied & synced live!`,
+    ...(updatedUser ? { updatedUser } : {}),
+    notice: `Order confirmed (Cash on Delivery). Delivery within 48 hours! Free shipping applied.`,
   };
 }
 
@@ -814,9 +1077,16 @@ export async function signInWithGoogleAccount(input: {
   const email = (fbUser.email || '').trim().toLowerCase();
   if (!email) throw new Error('Your Google account did not return an email address.');
 
-  const isBootAdmin = email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+  const isBootAdmin = isPrimaryAdminEmail(email);
   const inviteKey = emailToKey(email);
+  let hasActiveAdminInvite = false;
   let hasActiveStaffInvite = false;
+  try {
+    const adminInviteSnap = await getDoc(doc(db, COL_ADMIN_INVITES, inviteKey));
+    hasActiveAdminInvite = adminInviteSnap.exists() && adminInviteSnap.data().active === true;
+  } catch {
+    hasActiveAdminInvite = false;
+  }
   try {
     const inviteSnap = await getDoc(doc(db, COL_STAFF_INVITES, inviteKey));
     hasActiveStaffInvite = inviteSnap.exists() && inviteSnap.data().active === true;
@@ -824,6 +1094,7 @@ export async function signInWithGoogleAccount(input: {
     hasActiveStaffInvite = false;
   }
 
+  const isAuthorizedAdmin = isBootAdmin || hasActiveAdminInvite;
   const userRef = doc(db, COL_USERS, fbUser.uid);
   const userSnap = await getDoc(userRef);
 
@@ -835,15 +1106,20 @@ export async function signInWithGoogleAccount(input: {
     }
 
     if (input.mode === 'admin_login') {
-      if (existing.role !== 'admin' && !isBootAdmin) {
+      if (existing.role !== 'admin' && !isAuthorizedAdmin) {
         await signOut(auth);
         throw new Error('This Google account is not authorized for Admin Login.');
       }
-      if (isBootAdmin && existing.role !== 'admin') {
+      if (isAuthorizedAdmin && existing.role !== 'admin') {
         await updateDoc(userRef, { role: 'admin', updatedAt: serverTimestamp() });
         await setDoc(doc(db, COL_ADMINS, fbUser.uid), {
-          ...existing,
+          id: existing.id,
+          name: existing.name,
+          email: existing.email,
+          phone: existing.phone,
           role: 'admin',
+          verified: true,
+          active: true,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -853,9 +1129,17 @@ export async function signInWithGoogleAccount(input: {
     }
 
     if (input.mode === 'staff_login') {
-      if (existing.role !== 'staff' && existing.role !== 'admin' && !hasActiveStaffInvite && !isBootAdmin) {
+      if (existing.role !== 'staff' && existing.role !== 'admin' && !hasActiveStaffInvite && !isAuthorizedAdmin) {
         await signOut(auth);
         throw new Error('This Google account has not been added as Staff by the Admin yet.');
+      }
+      if (existing.role !== 'admin' && existing.role !== 'staff' && hasActiveStaffInvite) {
+        await updateDoc(userRef, { role: 'staff', updatedAt: serverTimestamp() });
+        return { user: { ...existing, role: 'staff' }, notice: `Welcome back, ${existing.name}.` };
+      }
+      if (existing.role !== 'admin' && isAuthorizedAdmin) {
+        await updateDoc(userRef, { role: 'admin', updatedAt: serverTimestamp() });
+        return { user: { ...existing, role: 'admin' }, notice: `Welcome back, ${existing.name}.` };
       }
       return { user: existing, notice: `Welcome back, ${existing.name}.` };
     }
@@ -877,7 +1161,6 @@ export async function signInWithGoogleAccount(input: {
       };
     }
 
-    // Save phone/shop info if user updated them during signup retry
     if (
       input.mode === 'dukan_signup' &&
       existing.role !== 'dukandar' &&
@@ -894,13 +1177,13 @@ export async function signInWithGoogleAccount(input: {
   // New user registration
   let role: UserRole = 'customer';
   if (input.mode === 'admin_login') {
-    if (!isBootAdmin) {
+    if (!isAuthorizedAdmin) {
       await signOut(auth);
       throw new Error('This Google account is not authorized for Admin Login.');
     }
     role = 'admin';
   } else if (input.mode === 'staff_login') {
-    if (isBootAdmin) role = 'admin';
+    if (isAuthorizedAdmin) role = 'admin';
     else if (hasActiveStaffInvite) role = 'staff';
     else {
       await signOut(auth);
@@ -1223,6 +1506,29 @@ export async function updateStaffOrder(
       createdAt: serverTimestamp(),
       read: false,
     });
+
+    if (prev.status !== nextStatus && prev.userId) {
+      const custNotifId = `CNTF-${randomHex(4)}`;
+      const statusMsgMap: Record<OrderStatus, string> = {
+        New: `Your order ${orderId} has been received.`,
+        Confirmed: `Your order ${orderId} is confirmed! Expected delivery within 48 hours.`,
+        Packed: `Your order ${orderId} is packed and getting ready for dispatch.`,
+        'Out for delivery': `Your order ${orderId} is out for delivery${
+          nextAssigned ? ` with ${nextAssigned}` : ''
+        }.`,
+        Delivered: `Your order ${orderId} has been delivered! Thank you for choosing Bandana's®.`,
+        Cancelled: `Your order ${orderId} has been cancelled.`,
+      };
+      batch.set(doc(db, COL_CUSTOMER_NOTIFICATIONS, custNotifId), {
+        id: custNotifId,
+        userId: prev.userId,
+        orderId,
+        status: nextStatus,
+        message: statusMsgMap[nextStatus].slice(0, 400),
+        createdAt: serverTimestamp(),
+        read: false,
+      });
+    }
   }
 
   try {
@@ -1238,6 +1544,41 @@ export async function updateStaffOrder(
     assignedTo: nextAssigned,
     updatedAt: new Date().toISOString(),
   };
+}
+
+export async function cancelMyOrder(orderId: string): Promise<Order> {
+  const user = await requireProfile();
+  const orderRef = doc(db, COL_ORDERS, orderId);
+  const snap = await getDoc(orderRef);
+  if (!snap.exists()) throw new Error('Order not found.');
+  const prev = mapOrderDoc(snap.id, snap.data() as Record<string, unknown>);
+  if (prev.userId !== user.id) throw new Error('You can only cancel your own orders.');
+  if (!canCancelOrder(prev.status)) {
+    throw new Error('Orders can only be cancelled while status is New or Confirmed (before packing).');
+  }
+  const notifId = `NTF-${randomHex(4)}`;
+  const batch = writeBatch(db);
+  batch.update(orderRef, { status: 'Cancelled', updatedAt: serverTimestamp() });
+  batch.update(doc(db, COL_ORDER_TRACKING, orderId), {
+    status: 'Cancelled',
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, COL_NOTIFICATIONS, notifId), {
+    id: notifId,
+    type: 'order_updated',
+    orderId,
+    message: `Order ${orderId} was cancelled by customer ${user.name}.`.slice(0, 400),
+    actorName: user.name.slice(0, 100),
+    actorRole: user.role,
+    createdAt: serverTimestamp(),
+    read: false,
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${COL_ORDERS}/${orderId}`);
+  }
+  return { ...prev, status: 'Cancelled', updatedAt: new Date().toISOString() };
 }
 
 // ---------- Admin Control ----------
@@ -1301,7 +1642,7 @@ export async function fetchAdminUsers(): Promise<AdminUserRow[]> {
   return buildUserRows(list, orders);
 }
 
-export async function fetchAdminStaff(): Promise<UserProfile[]> {
+export async function fetchAdminStaff(): Promise<StaffMemberProfile[]> {
   await requireRole('admin');
   try {
     const snap = await getDocs(query(collection(db, COL_STAFF_INVITES), limit(100)));
@@ -1313,6 +1654,10 @@ export async function fetchAdminStaff(): Promise<UserProfile[]> {
         email: String(data.email || ''),
         phone: String(data.phone || ''),
         role: 'staff' as const,
+        ...(typeof data.department === 'string' &&
+        ['manufacturer', 'delivery', 'manager'].includes(data.department)
+          ? { department: data.department as StaffDepartment }
+          : {}),
         verified: true,
         active: data.active !== false,
         createdAt: toIsoString(data.createdAt),
@@ -1348,7 +1693,8 @@ export async function createStaffMember(input: {
   email: string;
   phone: string;
   password: string;
-}): Promise<UserProfile> {
+  department?: StaffDepartment;
+}): Promise<StaffMemberProfile> {
   await requireRole('admin');
   const email = input.email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
@@ -1358,22 +1704,25 @@ export async function createStaffMember(input: {
   const name = input.name.trim().slice(0, 100);
   if (name.length < 2) throw new Error('Staff name must be at least 2 characters.');
   const phone = input.phone.trim().slice(0, 20);
+  const payload: Record<string, unknown> = {
+    id: inviteId,
+    name,
+    email,
+    phone,
+    active: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (input.department) payload.department = input.department;
   try {
-    await setDoc(doc(db, COL_STAFF_INVITES, inviteId), {
-      id: inviteId,
-      name,
-      email,
-      phone,
-      active: true,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, COL_STAFF_INVITES, inviteId), payload);
     return {
       id: inviteId,
       name,
       email,
       phone,
       role: 'staff',
+      ...(input.department ? { department: input.department } : {}),
       verified: true,
       active: true,
       createdAt: new Date().toISOString(),
@@ -1384,7 +1733,7 @@ export async function createStaffMember(input: {
   }
 }
 
-export async function setStaffActive(id: string, active: boolean): Promise<UserProfile> {
+export async function setStaffActive(id: string, active: boolean): Promise<StaffMemberProfile> {
   await requireRole('admin');
   const ref = doc(db, COL_STAFF_INVITES, id);
   const snap = await getDoc(ref);
@@ -1397,6 +1746,10 @@ export async function setStaffActive(id: string, active: boolean): Promise<UserP
     email: String(data.email || ''),
     phone: String(data.phone || ''),
     role: 'staff',
+    ...(typeof data.department === 'string' &&
+    ['manufacturer', 'delivery', 'manager'].includes(data.department)
+      ? { department: data.department as StaffDepartment }
+      : {}),
     verified: true,
     active,
     createdAt: toIsoString(data.createdAt),
@@ -1410,6 +1763,87 @@ export async function deleteStaffMember(id: string): Promise<void> {
     await deleteDoc(doc(db, COL_STAFF_INVITES, id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${COL_STAFF_INVITES}/${id}`);
+  }
+}
+
+// ---------- Admin Email Invites ----------
+
+export async function fetchAdminInvites(): Promise<AdminInvite[]> {
+  await requireRole('admin');
+  try {
+    const snap = await getDocs(query(collection(db, COL_ADMIN_INVITES), limit(100)));
+    return snap.docs.map((d) => mapAdminInviteDoc(d.id, d.data() as Record<string, unknown>));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, COL_ADMIN_INVITES);
+  }
+}
+
+export async function createAdminInvite(input: {
+  name: string;
+  email: string;
+  phone?: string;
+}): Promise<AdminInvite> {
+  const actor = await requireRole('admin');
+  const email = input.email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    throw new Error('Enter a valid Google email address for this admin.');
+  }
+  const name = input.name.trim().slice(0, 100);
+  if (name.length < 2) throw new Error('Admin name must be at least 2 characters.');
+  const phone = (input.phone || '').trim().slice(0, 20);
+  const inviteId = emailToKey(email);
+  const payload: Record<string, unknown> = {
+    id: inviteId,
+    name,
+    email,
+    phone,
+    active: true,
+    addedBy: actor.email.slice(0, 160),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, COL_ADMIN_INVITES, inviteId), payload);
+    return {
+      id: inviteId,
+      name,
+      email,
+      phone,
+      active: true,
+      addedBy: actor.email,
+      isPrimary: isPrimaryAdminEmail(email),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `${COL_ADMIN_INVITES}/${inviteId}`);
+  }
+}
+
+export async function setAdminInviteActive(id: string, active: boolean): Promise<AdminInvite> {
+  await requireRole('admin');
+  const ref = doc(db, COL_ADMIN_INVITES, id);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) throw new Error('Admin invite not found.');
+  const data = snap.data() as Record<string, unknown>;
+  if (isPrimaryAdminEmail(String(data.email || ''))) {
+    throw new Error('Primary owner accounts cannot be disabled.');
+  }
+  await updateDoc(ref, { active, updatedAt: serverTimestamp() });
+  return mapAdminInviteDoc(id, { ...data, active, updatedAt: new Date().toISOString() });
+}
+
+export async function deleteAdminInvite(id: string): Promise<void> {
+  await requireRole('admin');
+  const ref = doc(db, COL_ADMIN_INVITES, id);
+  const snap = await getDoc(ref);
+  if (snap.exists() && isPrimaryAdminEmail(String(snap.data().email || ''))) {
+    throw new Error('Primary owner accounts cannot be removed.');
+  }
+  try {
+    await deleteDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${COL_ADMIN_INVITES}/${id}`);
   }
 }
 
@@ -1515,6 +1949,8 @@ export function downloadSalesCsv(statusFilter?: string): void {
         'PIN',
         'Items',
         'Subtotal (INR)',
+        'Coupon Code',
+        'Coupon Discount (INR)',
         'Shipping (INR)',
         'Tip (INR)',
         'Total (INR)',
@@ -1532,6 +1968,8 @@ export function downloadSalesCsv(statusFilter?: string): void {
         o.delivery.pin,
         o.items.map((i) => `${i.name} x${i.quantity}`).join('; '),
         o.subtotal,
+        o.couponCode || '',
+        o.couponDiscount || 0,
         o.shipping,
         o.tip || 0,
         o.total,
@@ -1591,5 +2029,472 @@ export async function markAdminNotificationsRead(): Promise<void> {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, COL_NOTIFICATIONS);
+  }
+}
+
+// ---------- Customer Order Alerts (Packed / Out for delivery / Delivered) ----------
+
+export async function fetchMyCustomerNotifications(): Promise<CustomerNotification[]> {
+  const user = await requireProfile();
+  try {
+    const q = query(
+      collection(db, COL_CUSTOMER_NOTIFICATIONS),
+      where('userId', '==', user.id),
+      limit(40)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapCustomerNotificationDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, COL_CUSTOMER_NOTIFICATIONS);
+  }
+}
+
+export async function markCustomerNotificationsRead(): Promise<void> {
+  const user = await requireProfile();
+  const q = query(
+    collection(db, COL_CUSTOMER_NOTIFICATIONS),
+    where('userId', '==', user.id),
+    limit(40)
+  );
+  const snap = await getDocs(q);
+  const unread = snap.docs.filter((d) => d.data().read !== true);
+  if (unread.length === 0) return;
+  const batch = writeBatch(db);
+  for (const d of unread) {
+    batch.update(d.ref, { read: true });
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, COL_CUSTOMER_NOTIFICATIONS);
+  }
+}
+
+// ---------- Wishlist ----------
+
+export async function updateMyWishlist(wishlist: string[]): Promise<UserProfile> {
+  const user = await requireProfile();
+  const clean = Array.from(new Set(wishlist.filter((id) => typeof id === 'string' && id))).slice(0, 100);
+  try {
+    await updateDoc(doc(db, COL_USERS, user.id), {
+      wishlist: clean,
+      updatedAt: serverTimestamp(),
+    });
+    return { ...user, wishlist: clean, updatedAt: new Date().toISOString() };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${COL_USERS}/${user.id}`);
+  }
+}
+
+// ---------- Coupons & Festival Promo Codes ----------
+
+export async function fetchCoupons(): Promise<Coupon[]> {
+  try {
+    const snap = await getDocs(query(collection(db, COL_COUPONS), limit(50)));
+    if (snap.empty) {
+      return SEED_COUPONS.map((c) => ({ ...c }));
+    }
+    return snap.docs.map((d) => mapCouponDoc(d.id, d.data() as Record<string, unknown>));
+  } catch (error) {
+    console.warn('Falling back to starter coupons:', error);
+    return SEED_COUPONS.map((c) => ({ ...c }));
+  }
+}
+
+export async function syncSeedCouponsToFirestore(): Promise<Coupon[]> {
+  await requireRole('admin');
+  const batch = writeBatch(db);
+  for (const c of SEED_COUPONS) {
+    batch.set(doc(db, COL_COUPONS, c.code), {
+      code: c.code,
+      title: c.title,
+      discountType: c.discountType,
+      value: c.value,
+      minOrder: c.minOrder,
+      active: c.active,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+    return await fetchCoupons();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, COL_COUPONS);
+  }
+}
+
+export async function saveCoupon(input: Omit<Coupon, 'updatedAt'>): Promise<Coupon> {
+  await requireRole('admin');
+  const code = input.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+  if (code.length < 3) throw new Error('Coupon code must be at least 3 letters/digits.');
+  const title = input.title.trim().slice(0, 100);
+  if (title.length < 2) throw new Error('Enter a short description for this coupon.');
+  const discountType = input.discountType === 'flat' ? 'flat' : 'percent';
+  const rawVal = Number(input.value);
+  const value =
+    discountType === 'percent'
+      ? Math.min(60, Math.max(1, rawVal || 1))
+      : Math.min(5000, Math.max(1, rawVal || 1));
+  const minOrder = Math.max(0, Math.min(100000, Number(input.minOrder) || 0));
+
+  try {
+    await setDoc(doc(db, COL_COUPONS, code), {
+      code,
+      title,
+      discountType,
+      value,
+      minOrder,
+      active: Boolean(input.active),
+      updatedAt: serverTimestamp(),
+    });
+    return { code, title, discountType, value, minOrder, active: Boolean(input.active), updatedAt: new Date().toISOString() };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${COL_COUPONS}/${code}`);
+  }
+}
+
+export async function deleteCoupon(code: string): Promise<void> {
+  await requireRole('admin');
+  try {
+    await deleteDoc(doc(db, COL_COUPONS, code));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${COL_COUPONS}/${code}`);
+  }
+}
+
+// ---------- Back-in-Stock Alerts ----------
+
+export async function submitStockAlert(input: {
+  productId: string;
+  productName: string;
+  contact: string;
+}): Promise<StockAlert> {
+  const cleanContact = input.contact.trim().slice(0, 160);
+  if (cleanContact.length < 5) {
+    throw new Error('Enter a valid phone number or email address.');
+  }
+  const alertId = `STK-${randomHex(4)}`;
+  const fbUser = auth.currentUser;
+  const payload: Record<string, unknown> = {
+    id: alertId,
+    productId: input.productId,
+    productName: input.productName.slice(0, 120),
+    contact: cleanContact,
+    createdAt: serverTimestamp(),
+  };
+  if (fbUser?.uid) payload.userId = fbUser.uid;
+  try {
+    await setDoc(doc(db, COL_STOCK_ALERTS, alertId), payload);
+    return {
+      id: alertId,
+      productId: input.productId,
+      productName: input.productName,
+      contact: cleanContact,
+      ...(fbUser?.uid ? { userId: fbUser.uid } : {}),
+      createdAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `${COL_STOCK_ALERTS}/${alertId}`);
+  }
+}
+
+export async function fetchStockAlerts(): Promise<StockAlert[]> {
+  await requireRole('staff', 'admin');
+  try {
+    const snap = await getDocs(
+      query(collection(db, COL_STOCK_ALERTS), orderBy('createdAt', 'desc'), limit(100))
+    );
+    return snap.docs.map((d) => mapStockAlertDoc(d.id, d.data() as Record<string, unknown>));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, COL_STOCK_ALERTS);
+  }
+}
+
+export async function deleteStockAlert(alertId: string): Promise<void> {
+  await requireRole('staff', 'admin');
+  try {
+    await deleteDoc(doc(db, COL_STOCK_ALERTS, alertId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${COL_STOCK_ALERTS}/${alertId}`);
+  }
+}
+
+// ---------- Staff Operations: Manufacturing, Delivery & Manager Reports ----------
+
+export async function fetchManufacturingLogs(): Promise<ManufacturingLog[]> {
+  await requireRole('staff', 'admin');
+  try {
+    const snap = await getDocs(
+      query(collection(db, COL_MANUFACTURING_LOGS), orderBy('createdAt', 'desc'), limit(200))
+    );
+    return snap.docs.map((d) => mapManufacturingLogDoc(d.id, d.data() as Record<string, unknown>));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, COL_MANUFACTURING_LOGS);
+  }
+}
+
+export async function addManufacturingLog(input: {
+  date: string;
+  productId?: string;
+  productName: string;
+  quantity: number;
+  unit: ManufacturingUnit;
+  unitCost: number;
+  notes?: string;
+}): Promise<ManufacturingLog> {
+  const actor = await requireRole('staff', 'admin');
+  const productName = input.productName.trim().slice(0, 140);
+  if (!productName) throw new Error('Enter what was manufactured.');
+  const quantity = Math.max(0, Number(input.quantity) || 0);
+  if (quantity <= 0) throw new Error('Quantity manufactured must be greater than 0.');
+  const unitCost = Math.max(0, Number(input.unitCost) || 0);
+  const totalCost = Math.round(quantity * unitCost * 100) / 100;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(input.date)
+    ? input.date
+    : new Date().toISOString().slice(0, 10);
+  const notes = (input.notes || '').trim().slice(0, 400);
+  const id = `MFG-${randomHex(4)}`;
+  const payload: Record<string, unknown> = {
+    id,
+    date,
+    productName,
+    quantity,
+    unit: input.unit,
+    unitCost,
+    totalCost,
+    notes,
+    loggedByUid: actor.id,
+    loggedByName: actor.name.slice(0, 100),
+    loggedByEmail: actor.email.slice(0, 160),
+    createdAt: serverTimestamp(),
+  };
+  if (input.productId?.trim()) payload.productId = input.productId.trim().slice(0, 128);
+  try {
+    await setDoc(doc(db, COL_MANUFACTURING_LOGS, id), payload);
+    return {
+      id,
+      date,
+      ...(input.productId?.trim() ? { productId: input.productId.trim() } : {}),
+      productName,
+      quantity,
+      unit: input.unit,
+      unitCost,
+      totalCost,
+      notes,
+      loggedByUid: actor.id,
+      loggedByName: actor.name,
+      loggedByEmail: actor.email,
+      createdAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `${COL_MANUFACTURING_LOGS}/${id}`);
+  }
+}
+
+export async function deleteManufacturingLog(logId: string): Promise<void> {
+  await requireRole('staff', 'admin');
+  try {
+    await deleteDoc(doc(db, COL_MANUFACTURING_LOGS, logId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${COL_MANUFACTURING_LOGS}/${logId}`);
+  }
+}
+
+export async function fetchDeliveryLogs(): Promise<DeliveryLog[]> {
+  await requireRole('staff', 'admin');
+  try {
+    const snap = await getDocs(
+      query(collection(db, COL_DELIVERY_LOGS), orderBy('createdAt', 'desc'), limit(200))
+    );
+    return snap.docs.map((d) => mapDeliveryLogDoc(d.id, d.data() as Record<string, unknown>));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, COL_DELIVERY_LOGS);
+  }
+}
+
+export async function addDeliveryLog(input: {
+  date: string;
+  orderId?: string;
+  recipientName?: string;
+  itemsSummary: string;
+  deliveredQty: number;
+  pendingQty: number;
+  timeTakenMinutes: number;
+  moneyCollected: number;
+  paymentMode: DeliveryPaymentMode;
+  notes?: string;
+}): Promise<DeliveryLog> {
+  const actor = await requireRole('staff', 'admin');
+  const itemsSummary = input.itemsSummary.trim().slice(0, 300);
+  if (!itemsSummary) throw new Error('Enter what was delivered.');
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(input.date)
+    ? input.date
+    : new Date().toISOString().slice(0, 10);
+  const deliveredQty = Math.max(0, Number(input.deliveredQty) || 0);
+  const pendingQty = Math.max(0, Number(input.pendingQty) || 0);
+  const timeTakenMinutes = Math.max(0, Number(input.timeTakenMinutes) || 0);
+  const moneyCollected = Math.max(0, Math.round((Number(input.moneyCollected) || 0) * 100) / 100);
+  const notes = (input.notes || '').trim().slice(0, 400);
+  const id = `DEL-${randomHex(4)}`;
+  const payload: Record<string, unknown> = {
+    id,
+    date,
+    itemsSummary,
+    deliveredQty,
+    pendingQty,
+    timeTakenMinutes,
+    moneyCollected,
+    paymentMode: input.paymentMode,
+    notes,
+    loggedByUid: actor.id,
+    loggedByName: actor.name.slice(0, 100),
+    loggedByEmail: actor.email.slice(0, 160),
+    createdAt: serverTimestamp(),
+  };
+  if (input.orderId?.trim()) payload.orderId = input.orderId.trim().slice(0, 64);
+  if (input.recipientName?.trim()) payload.recipientName = input.recipientName.trim().slice(0, 120);
+  try {
+    await setDoc(doc(db, COL_DELIVERY_LOGS, id), payload);
+    return {
+      id,
+      date,
+      ...(input.orderId?.trim() ? { orderId: input.orderId.trim() } : {}),
+      ...(input.recipientName?.trim() ? { recipientName: input.recipientName.trim() } : {}),
+      itemsSummary,
+      deliveredQty,
+      pendingQty,
+      timeTakenMinutes,
+      moneyCollected,
+      paymentMode: input.paymentMode,
+      notes,
+      loggedByUid: actor.id,
+      loggedByName: actor.name,
+      loggedByEmail: actor.email,
+      createdAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `${COL_DELIVERY_LOGS}/${id}`);
+  }
+}
+
+export async function deleteDeliveryLog(logId: string): Promise<void> {
+  await requireRole('staff', 'admin');
+  try {
+    await deleteDoc(doc(db, COL_DELIVERY_LOGS, logId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${COL_DELIVERY_LOGS}/${logId}`);
+  }
+}
+
+export async function fetchManagerReports(): Promise<ManagerReport[]> {
+  await requireRole('staff', 'admin');
+  try {
+    const snap = await getDocs(
+      query(collection(db, COL_MANAGER_REPORTS), orderBy('createdAt', 'desc'), limit(100))
+    );
+    return snap.docs.map((d) => mapManagerReportDoc(d.id, d.data() as Record<string, unknown>));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, COL_MANAGER_REPORTS);
+  }
+}
+
+export async function submitManagerReport(input: {
+  date: string;
+  periodLabel: string;
+  totalRevenue: number;
+  cashCollected: number;
+  manufacturingCost: number;
+  extraExpenses: number;
+  totalProfit: number;
+  totalManufacturedUnits: number;
+  totalDeliveredQty: number;
+  totalLeftToDeliver: number;
+  totalDeliveryMinutes: number;
+  totalOrders: number;
+  deliveredOrders: number;
+  pendingOrders: number;
+  notes?: string;
+}): Promise<ManagerReport> {
+  const actor = await requireRole('staff', 'admin');
+  const id = `RPT-${randomHex(4)}`;
+  const notifId = `NTF-${randomHex(4)}`;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(input.date)
+    ? input.date
+    : new Date().toISOString().slice(0, 10);
+  const periodLabel = (input.periodLabel.trim() || 'Daily Summary').slice(0, 80);
+  const notes = (input.notes || '').trim().slice(0, 1000);
+  const payload = {
+    id,
+    date,
+    periodLabel,
+    totalRevenue: Math.max(0, Math.round(input.totalRevenue * 100) / 100),
+    cashCollected: Math.max(0, Math.round(input.cashCollected * 100) / 100),
+    manufacturingCost: Math.max(0, Math.round(input.manufacturingCost * 100) / 100),
+    extraExpenses: Math.max(0, Math.round(input.extraExpenses * 100) / 100),
+    totalProfit: Math.round(input.totalProfit * 100) / 100,
+    totalManufacturedUnits: Math.max(0, input.totalManufacturedUnits),
+    totalDeliveredQty: Math.max(0, input.totalDeliveredQty),
+    totalLeftToDeliver: Math.max(0, input.totalLeftToDeliver),
+    totalDeliveryMinutes: Math.max(0, input.totalDeliveryMinutes),
+    totalOrders: Math.max(0, input.totalOrders),
+    deliveredOrders: Math.max(0, input.deliveredOrders),
+    pendingOrders: Math.max(0, input.pendingOrders),
+    notes,
+    status: 'Submitted' as const,
+    sentByUid: actor.id,
+    sentByName: actor.name.slice(0, 100),
+    sentByEmail: actor.email.slice(0, 160),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, COL_MANAGER_REPORTS, id), payload);
+  batch.set(doc(db, COL_NOTIFICATIONS, notifId), {
+    id: notifId,
+    type: 'manager_report',
+    orderId: id,
+    message: `Manager report ${id} (${periodLabel}) sent by ${actor.name}: Revenue ₹${payload.totalRevenue}, Profit ₹${payload.totalProfit}, Manufactured ${payload.totalManufacturedUnits} units, Cash ₹${payload.cashCollected}.`.slice(0, 400),
+    actorName: actor.name.slice(0, 100),
+    actorRole: actor.role,
+    createdAt: serverTimestamp(),
+    read: false,
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `${COL_MANAGER_REPORTS}/${id}`);
+  }
+
+  const now = new Date().toISOString();
+  return {
+    ...payload,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export async function markManagerReportReviewed(reportId: string): Promise<ManagerReport> {
+  await requireRole('admin');
+  const ref = doc(db, COL_MANAGER_REPORTS, reportId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) throw new Error('Report not found.');
+  await updateDoc(ref, { status: 'Reviewed', updatedAt: serverTimestamp() });
+  return mapManagerReportDoc(reportId, {
+    ...(snap.data() as Record<string, unknown>),
+    status: 'Reviewed',
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+export async function deleteManagerReport(reportId: string): Promise<void> {
+  await requireRole('admin');
+  try {
+    await deleteDoc(doc(db, COL_MANAGER_REPORTS, reportId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${COL_MANAGER_REPORTS}/${reportId}`);
   }
 }

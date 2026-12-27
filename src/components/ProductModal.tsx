@@ -1,24 +1,32 @@
-import { useEffect, useState } from 'react';
-import { CheckCircle2, Minus, Plus, Star, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Bell, CheckCircle2, Clock, Heart, Minus, Package, Plus, Star, Trash2, Upload, X } from 'lucide-react';
 import type { LanguageCode, Product, Review, UserProfile } from '../types';
 import {
+  BULK_SHORTCUTS,
   calculateLinePricing,
+  DELIVERY_PROMISE,
   formatINR,
+  formatProductPriceDisplay,
   getAllowedPrices,
   getCategoryLabel,
   getDukandarPrice,
+  getRelatedProducts,
   isDukandarRole,
   MAX_QTY_PER_ITEM,
 } from '../utils/storeLogic';
 import { TRANSLATIONS } from '../utils/i18n';
-import { deleteReview, submitReview } from '../utils/api';
+import { deleteReview, submitReview, submitStockAlert } from '../utils/api';
 import { ProductArtwork } from './ProductArtwork';
 
 interface ProductModalProps {
   product: Product | null;
+  allProducts: Product[];
   reviews: Review[];
   currentUser: UserProfile | null;
   lang: LanguageCode;
+  wishlist: string[];
+  onToggleWishlist: (productId: string) => void;
+  onSelectProduct: (product: Product) => void;
   onClose: () => void;
   onAddToCart: (product: Product, quantity: number, unitPrice: number) => void;
   onBuyNow?: (product: Product, quantity: number, unitPrice: number) => void;
@@ -30,9 +38,13 @@ interface ProductModalProps {
 
 export function ProductModal({
   product,
+  allProducts,
   reviews,
   currentUser,
   lang,
+  wishlist,
+  onToggleWishlist,
+  onSelectProduct,
   onClose,
   onAddToCart,
   onBuyNow,
@@ -50,14 +62,26 @@ export function ProductModal({
   const [comment, setComment] = useState('');
   const [submittingRev, setSubmittingRev] = useState(false);
 
+  // Out-of-stock alert form
+  const [alertContact, setAlertContact] = useState('');
+  const [alertBusy, setAlertBusy] = useState(false);
+  const [alertSaved, setAlertSaved] = useState(false);
+
   useEffect(() => {
     setQuantity(1);
     setComment('');
     setRating(5);
+    setAlertSaved(false);
+    setAlertContact(currentUser?.phone || currentUser?.email || '');
     if (product) {
       setSelectedPrice(getAllowedPrices(product)[0]);
     }
-  }, [product]);
+  }, [product, currentUser?.phone, currentUser?.email]);
+
+  const related = useMemo(
+    () => (product ? getRelatedProducts(product, allProducts, 4) : []),
+    [product, allProducts]
+  );
 
   useEffect(() => {
     if (!product) return;
@@ -115,6 +139,27 @@ export function ProductModal({
     }
   };
 
+  const handleStockAlertSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!product) return;
+    setAlertBusy(true);
+    try {
+      await submitStockAlert({
+        productId: product.id,
+        productName: product.name,
+        contact: alertContact,
+      });
+      setAlertSaved(true);
+      onNotify(`We will notify you when ${product.name} is back in stock.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not save stock alert.', true);
+    } finally {
+      setAlertBusy(false);
+    }
+  };
+
+  const isSaved = wishlist.includes(product.id);
+
   return (
     <div
       role="dialog"
@@ -127,14 +172,29 @@ export function ProductModal({
         className="relative w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-md border border-[var(--line)] bg-[var(--bg-surface)] shadow-2xl animate-rise-in"
         onClick={(e) => e.stopPropagation()}
       >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close product details"
-          className="absolute right-4 top-4 z-10 inline-flex h-9 w-9 items-center justify-center rounded-sm bg-[var(--bg-surface)] text-[var(--ink-primary)] border border-[var(--line-strong)] hover:border-[var(--accent)] cursor-pointer"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <div className="absolute right-4 top-4 z-10 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onToggleWishlist(product.id)}
+            aria-label={isSaved ? 'Remove from favorites' : 'Save to favorites'}
+            aria-pressed={isSaved}
+            className={`inline-flex h-9 w-9 items-center justify-center rounded-sm border cursor-pointer transition-colors ${
+              isSaved
+                ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[#1a0710]'
+                : 'border-[var(--line-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-[var(--accent)]'
+            }`}
+          >
+            <Heart className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close product details"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-sm bg-[var(--bg-surface)] text-[var(--ink-primary)] border border-[var(--line-strong)] hover:border-[var(--accent)] cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
 
         <div className="grid md:grid-cols-12">
           <div className="md:col-span-6 bg-[var(--bg-media)]">
@@ -142,9 +202,9 @@ export function ProductModal({
           </div>
 
           <div className="flex flex-col p-6 md:col-span-6 md:p-8 space-y-4">
-            <div className="flex items-center gap-2 text-xs font-medium text-[var(--accent-gold)]">
+            <div className="flex flex-wrap items-center gap-2 pr-20 text-xs font-medium text-[var(--accent-gold)]">
               <span>
-                {getCategoryLabel(product.category)} · {t.catalog.perPiece} ·{' '}
+                {getCategoryLabel(product.category)} · {product.pack || t.catalog.perPiece} ·{' '}
                 {product.stock > 0 ? `${product.stock} in stock` : t.catalog.soldOut}
               </span>
               {avgRating && (
@@ -154,7 +214,7 @@ export function ProductModal({
               )}
             </div>
 
-            <h2 id="pdp-title" className="font-display text-3xl md:text-4xl font-semibold text-[var(--ink-primary)]">
+            <h2 id="pdp-title" className="pr-16 font-display text-3xl md:text-4xl font-semibold text-[var(--ink-primary)]">
               {product.name}
             </h2>
 
@@ -172,12 +232,27 @@ export function ProductModal({
                   </span>
                 </>
               )}
-              <span className="text-xs text-[var(--ink-muted)]">/ pc</span>
+              <span className="text-xs text-[var(--ink-muted)]">/ {product.isCombo ? 'combo' : 'pc'}</span>
+            </div>
+
+            <div className="inline-flex items-center gap-2 text-xs text-[var(--success)] font-medium">
+              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{DELIVERY_PROMISE} · Free shipping (₹0) · Cash on Delivery</span>
             </div>
 
             <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
               {product.description}
             </p>
+
+            {product.bundleItems && (
+              <div className="rounded-sm border border-[var(--accent-gold)]/30 bg-[var(--accent-gold-bg)] p-3 text-xs text-[var(--ink-primary)] flex items-start gap-2">
+                <Package className="h-4 w-4 text-[var(--accent-gold)] shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <div className="font-semibold text-[var(--accent-gold)]">Included in this Combo Pack</div>
+                  <div className="mt-0.5 text-[var(--ink-secondary)]">{product.bundleItems}</div>
+                </div>
+              </div>
+            )}
 
             {priceOptions.length > 1 && (
               <div className="space-y-1.5">
@@ -204,63 +279,115 @@ export function ProductModal({
               </div>
             )}
 
-            <div className="pt-2 flex flex-wrap items-center gap-3">
-              <div className="inline-flex items-center rounded-sm border border-[var(--line-strong)]">
-                <button
-                  type="button"
-                  aria-label="Decrease quantity"
-                  onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                  className="px-3 py-2.5 text-[var(--accent)] cursor-pointer"
-                >
-                  <Minus className="h-3.5 w-3.5" />
-                </button>
-                <input
-                  type="number"
-                  min={1}
-                  max={MAX_QTY_PER_ITEM}
-                  value={quantity}
-                  onChange={(e) =>
-                    setQuantity(Math.min(MAX_QTY_PER_ITEM, Math.max(1, Number(e.target.value) || 1)))
-                  }
-                  aria-label="Quantity"
-                  className="w-14 bg-transparent text-center text-sm tabular-nums text-[var(--ink-primary)] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  aria-label="Increase quantity"
-                  onClick={() => setQuantity((q) => Math.min(MAX_QTY_PER_ITEM, q + 1))}
-                  className="px-3 py-2.5 text-[var(--accent)] cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
+            {product.stock > 0 ? (
+              <div className="space-y-3 pt-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-medium text-[var(--ink-muted)]">Bulk qty:</span>
+                  {BULK_SHORTCUTS.map((qty) => (
+                    <button
+                      key={qty}
+                      type="button"
+                      onClick={() => setQuantity(qty)}
+                      className={`rounded-sm border px-2.5 py-1 text-xs font-medium tabular-nums cursor-pointer transition-colors ${
+                        quantity === qty
+                          ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                          : 'border-[var(--line-strong)] text-[var(--ink-secondary)] hover:border-[var(--accent)]'
+                      }`}
+                    >
+                      {qty} pcs
+                    </button>
+                  ))}
+                </div>
+                <div className="space-y-3">
+                  <div className="inline-flex items-center rounded-sm border border-[var(--line-strong)]">
+                    <button
+                      type="button"
+                      aria-label="Decrease quantity"
+                      onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                      className="px-3 py-2 text-[var(--accent)] cursor-pointer"
+                    >
+                      <Minus className="h-3.5 w-3.5" />
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={MAX_QTY_PER_ITEM}
+                      value={quantity}
+                      onChange={(e) =>
+                        setQuantity(Math.min(MAX_QTY_PER_ITEM, Math.max(1, Number(e.target.value) || 1)))
+                      }
+                      aria-label="Quantity"
+                      className="w-14 bg-transparent text-center text-sm tabular-nums text-[var(--ink-primary)] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Increase quantity"
+                      onClick={() => setQuantity((q) => Math.min(MAX_QTY_PER_ITEM, q + 1))}
+                      className="px-3 py-2 text-[var(--accent)] cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <div className={`grid gap-2.5 ${onBuyNow ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAddToCart(product, quantity, basePrice);
+                        onClose();
+                      }}
+                      className="outline-button whitespace-nowrap rounded-sm px-4 py-3 text-xs font-semibold tracking-wide cursor-pointer tabular-nums"
+                    >
+                      {t.catalog.addToBag} · {formatINR(pricing.lineTotal)}
+                    </button>
+
+                    {onBuyNow && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onBuyNow(product, quantity, basePrice);
+                          onClose();
+                        }}
+                        className="gold-button whitespace-nowrap rounded-sm px-5 py-3 text-xs font-semibold tracking-wide cursor-pointer"
+                      >
+                        Buy now
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
-
-              <button
-                type="button"
-                disabled={product.stock <= 0}
-                onClick={() => {
-                  onAddToCart(product, quantity, basePrice);
-                  onClose();
-                }}
-                className="outline-button flex-1 rounded-sm px-4 py-3 text-xs font-semibold tracking-wide cursor-pointer tabular-nums"
-              >
-                {t.catalog.addToBag} · {formatINR(pricing.lineTotal)}
-              </button>
-
-              {onBuyNow && (
-                <button
-                  type="button"
-                  disabled={product.stock <= 0}
-                  onClick={() => {
-                    onBuyNow(product, quantity, basePrice);
-                    onClose();
-                  }}
-                  className="gold-button w-full sm:w-auto rounded-sm px-5 py-3 text-xs font-semibold tracking-wide cursor-pointer"
-                >
-                  Buy now
-                </button>
-              )}
-            </div>
+            ) : (
+              <div className="surface-subtle rounded-sm border border-[var(--line)] p-4 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--accent-gold)]">
+                  <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Out of stock — Get notified when it returns</span>
+                </div>
+                {alertSaved ? (
+                  <p className="text-xs text-[var(--success)] font-medium">
+                    Alert saved! Our team will reach out as soon as {product.name} is restocked.
+                  </p>
+                ) : (
+                  <form onSubmit={handleStockAlertSubmit} className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      required
+                      minLength={5}
+                      value={alertContact}
+                      onChange={(e) => setAlertContact(e.target.value)}
+                      placeholder="10-digit phone or email"
+                      className="field-input flex-1 rounded-sm px-3 py-2 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={alertBusy}
+                      className="gold-button rounded-sm px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      {alertBusy ? 'Saving…' : 'Notify me'}
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
 
             {currentUser?.role === 'admin' && (
               <div className="pt-3 border-t border-[var(--line)] flex justify-end">
@@ -279,6 +406,37 @@ export function ProductModal({
             )}
           </div>
         </div>
+
+        {/* Related Items */}
+        {related.length > 0 && (
+          <div className="border-t border-[var(--line)] p-6 md:p-8 space-y-4">
+            <h3 className="font-display text-2xl font-semibold text-[var(--ink-primary)]">
+              Related Items
+            </h3>
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              {related.map((rel) => (
+                <button
+                  key={rel.id}
+                  type="button"
+                  onClick={() => onSelectProduct(rel)}
+                  className="surface-card rounded-sm overflow-hidden text-left cursor-pointer group"
+                >
+                  <div className="aspect-[4/3] w-full overflow-hidden">
+                    <ProductArtwork product={rel} className="h-full w-full" compact />
+                  </div>
+                  <div className="p-2.5 space-y-0.5">
+                    <div className="text-xs font-medium text-[var(--ink-primary)] truncate group-hover:text-[var(--accent)]">
+                      {rel.name}
+                    </div>
+                    <div className="text-[11px] font-semibold tabular-nums text-[var(--accent-gold)]">
+                      {formatProductPriceDisplay(rel, currentUser?.role)}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Real-Time Customer Reviews Inside Modal */}
         <div className="border-t border-[var(--line)] bg-[var(--bg-subtle)] p-6 md:p-8 space-y-6">

@@ -1,8 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Bell,
   Check,
   CheckCircle2,
+  Clock,
+  Heart,
+  Package,
   Search,
   Star,
   Trash2,
@@ -15,6 +19,8 @@ import type {
   UserProfile,
 } from '../types';
 import {
+  BULK_SHORTCUTS,
+  DELIVERY_PROMISE,
   filterProducts,
   formatINR,
   formatProductPriceDisplay,
@@ -33,7 +39,8 @@ const DHUNO_IMG = '/src/assets/images/editorial_dhuno_brass_1798201654224.jpg';
 const STICKS_IMG = '/src/assets/images/editorial_craft_sticks_1798201653505.jpg';
 const DHOOP_IMG = '/src/assets/images/editorial_dhoop_puja_1798201654592.jpg';
 
-const CATEGORIES: (ProductCategory | 'all')[] = ['all', 'agarbatti', 'dhoop', 'dhuno', 'puja'];
+type CatalogFilter = ProductCategory | 'all' | 'favorites';
+const CATEGORIES: CatalogFilter[] = ['all', 'combo', 'agarbatti', 'dhoop', 'dhuno', 'puja', 'favorites'];
 
 interface HomeViewProps {
   products: Product[];
@@ -42,6 +49,9 @@ interface HomeViewProps {
   lang: LanguageCode;
   loading: boolean;
   loadError: string;
+  wishlist: string[];
+  recentlyViewed: string[];
+  onToggleWishlist: (productId: string) => void;
   onAddToCart: (product: Product, quantity: number, unitPrice: number) => void;
   onSelectProduct: (product: Product) => void;
   onNavigateStory: () => void;
@@ -57,6 +67,9 @@ export function HomeView({
   lang,
   loading,
   loadError,
+  wishlist,
+  recentlyViewed,
+  onToggleWishlist,
   onAddToCart,
   onSelectProduct,
   onNavigateStory,
@@ -66,7 +79,7 @@ export function HomeView({
 }: HomeViewProps) {
   const t = TRANSLATIONS[lang];
   const isDukandar = isDukandarRole(currentUser?.role);
-  const [category, setCategory] = useState<ProductCategory | 'all'>('all');
+  const [category, setCategory] = useState<CatalogFilter>('all');
   const [query, setQuery] = useState('');
   const [addedId, setAddedId] = useState<string | null>(null);
   const [selectedPrices, setSelectedPrices] = useState<Record<string, number>>({});
@@ -75,10 +88,30 @@ export function HomeView({
   const safeProducts = Array.isArray(products) ? products : [];
   const safeReviews = Array.isArray(reviews) ? reviews : [];
 
-  const filtered = useMemo(
-    () => filterProducts(safeProducts, category, query),
-    [safeProducts, category, query]
+  const comboProducts = useMemo(
+    () => safeProducts.filter((p) => p.category === 'combo' || p.isCombo),
+    [safeProducts]
   );
+
+  const recentProducts = useMemo(() => {
+    const map = new Map(safeProducts.map((p) => [p.id, p]));
+    return recentlyViewed
+      .map((id) => map.get(id))
+      .filter((p): p is Product => Boolean(p))
+      .slice(0, 6);
+  }, [safeProducts, recentlyViewed]);
+
+  const filtered = useMemo(() => {
+    if (category === 'favorites') {
+      const favSet = new Set(wishlist);
+      return filterProducts(
+        safeProducts.filter((p) => favSet.has(p.id)),
+        'all',
+        query
+      );
+    }
+    return filterProducts(safeProducts, category, query);
+  }, [safeProducts, category, query, wishlist]);
 
   const ratingByProduct = useMemo(() => {
     const map = new Map<string, { sum: number; count: number }>();
@@ -91,7 +124,7 @@ export function HomeView({
     return map;
   }, [safeReviews]);
 
-  const scrollToCatalog = (nextCategory?: ProductCategory | 'all') => {
+  const scrollToCatalog = (nextCategory?: CatalogFilter) => {
     if (nextCategory) setCategory(nextCategory);
     catalogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -240,6 +273,12 @@ export function HomeView({
         >
           {CATEGORIES.map((cat) => {
             const active = category === cat;
+            const label =
+              cat === 'favorites'
+                ? `Favorites (${wishlist.length})`
+                : cat === 'combo'
+                ? 'Combo Packs'
+                : t.catalog.categories[cat];
             return (
               <button
                 key={cat}
@@ -247,20 +286,51 @@ export function HomeView({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setCategory(cat)}
-                className={`px-4 py-2 text-xs font-medium rounded-sm whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-sm whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   active
                     ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                     : 'border border-[var(--line)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--ink-primary)]'
                 }`}
               >
-                {t.catalog.categories[cat]}
+                {cat === 'favorites' && (
+                  <Heart className={`h-3.5 w-3.5 ${active || wishlist.length > 0 ? 'fill-current' : ''}`} aria-hidden="true" />
+                )}
+                {cat === 'combo' && <Package className="h-3.5 w-3.5" aria-hidden="true" />}
+                <span>{label}</span>
               </button>
             );
           })}
-          <span className="ml-auto text-xs tabular-nums text-[var(--ink-muted)]">
-            {filtered.length} {filtered.length === 1 ? t.catalog.item : t.catalog.items}
+          <span className="ml-auto inline-flex items-center gap-1.5 text-xs tabular-nums text-[var(--ink-muted)]">
+            <Clock className="h-3.5 w-3.5 text-[var(--accent-gold)]" aria-hidden="true" />
+            <span>{DELIVERY_PROMISE}</span>
+            <span className="opacity-50">·</span>
+            <span>
+              {filtered.length} {filtered.length === 1 ? t.catalog.item : t.catalog.items}
+            </span>
           </span>
         </div>
+
+        {/* Puja & Festival Combo Packs Highlight Strip */}
+        {comboProducts.length > 0 && category === 'all' && !query.trim() && (
+          <div className="mt-6 rounded-md border border-[var(--accent-gold)]/30 bg-[var(--accent-gold-bg)] p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-gold)]">
+                <Package className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Puja &amp; Festival Combo Packs</span>
+              </div>
+              <p className="text-xs sm:text-sm text-[var(--ink-secondary)]">
+                Ready-made bundles for Daily Puja, Evening Arati, and Durga Puja — free shipping &amp; {DELIVERY_PROMISE.toLowerCase()}.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCategory('combo')}
+              className="gold-button self-start sm:self-auto rounded-sm px-4 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer"
+            >
+              View {comboProducts.length} Combos
+            </button>
+          </div>
+        )}
 
         {/* Product Grid */}
         {loading ? (
@@ -300,25 +370,46 @@ export function HomeView({
               const ratingMeta = ratingByProduct.get(product.id);
               const avgRating = ratingMeta ? (ratingMeta.sum / ratingMeta.count).toFixed(1) : null;
               const isLowStock = product.stock > 0 && product.stock <= LOW_STOCK_THRESHOLD;
+              const isSaved = wishlist.includes(product.id);
 
               return (
                 <article
                   key={product.id}
                   className="surface-card group flex flex-col rounded-md overflow-hidden"
                 >
-                  <button
-                    type="button"
-                    onClick={() => onSelectProduct(product)}
-                    aria-label={`View details for ${product.name}`}
-                    className="block w-full aspect-[4/3] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                  >
-                    <ProductArtwork product={product} className="h-full w-full" />
-                  </button>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => onSelectProduct(product)}
+                      aria-label={`View details for ${product.name}`}
+                      className="block w-full aspect-[4/3] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    >
+                      <ProductArtwork product={product} className="h-full w-full" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleWishlist(product.id)}
+                      aria-label={isSaved ? `Remove ${product.name} from favorites` : `Save ${product.name} to favorites`}
+                      aria-pressed={isSaved}
+                      className={`absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-sm border backdrop-blur-sm cursor-pointer transition-colors ${
+                        isSaved
+                          ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[#1a0710]'
+                          : 'border-white/25 bg-black/45 text-white hover:border-[var(--accent-gold)] hover:text-[var(--accent-gold)]'
+                      }`}
+                    >
+                      <Heart className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} aria-hidden="true" />
+                    </button>
+                    {product.isCombo && (
+                      <div className="pointer-events-none absolute left-3 top-3 rounded-sm bg-[#16050c]/85 border border-[var(--accent-gold)]/50 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-[var(--accent-gold)]">
+                        COMBO PACK
+                      </div>
+                    )}
+                  </div>
 
                   <div className="flex flex-1 flex-col p-5">
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="text-[var(--ink-muted)]">
-                        {getCategoryLabel(product.category)} · {t.catalog.perPiece}
+                        {getCategoryLabel(product.category)} · {product.pack || t.catalog.perPiece}
                       </span>
                       <span
                         className={`font-medium tabular-nums ${
@@ -373,6 +464,11 @@ export function HomeView({
                     <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-[var(--ink-secondary)]">
                       {product.description}
                     </p>
+                    {product.bundleItems && (
+                      <p className="mt-1.5 text-[11px] font-medium text-[var(--accent-gold)] line-clamp-2">
+                        Includes: {product.bundleItems}
+                      </p>
+                    )}
 
                     {hasVariants && (
                       <div
@@ -403,39 +499,101 @@ export function HomeView({
                       </div>
                     )}
 
-                    <div className="mt-auto pt-5">
-                      <button
-                        type="button"
-                        disabled={product.stock <= 0}
-                        onClick={() => handleQuickAdd(product, 1)}
-                        className={`w-full inline-flex items-center justify-center gap-2 rounded-sm px-4 py-2.5 text-xs font-semibold tracking-wide cursor-pointer transition-colors whitespace-nowrap ${
-                          addedId === `${product.id}-1`
-                            ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                            : 'outline-button'
-                        }`}
-                      >
-                        {addedId === `${product.id}-1` ? (
-                          <>
-                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>{t.catalog.added}</span>
-                          </>
-                        ) : (
-                          <span>
-                            {product.stock > 0
-                              ? hasVariants || isDukandar
-                                ? `${t.catalog.addToBag} · ${formatINR(
-                                    isDukandar ? getDukandarPrice(chosenPrice, product) : chosenPrice
-                                  )}${isDukandar ? ' USP' : ''}`
-                                : t.catalog.addToBag
-                              : t.catalog.soldOut}
-                          </span>
-                        )}
-                      </button>
+                    <div className="mt-auto pt-5 space-y-2">
+                      {product.stock > 0 ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleQuickAdd(product, 1)}
+                            className={`w-full inline-flex items-center justify-center gap-2 rounded-sm px-4 py-2.5 text-xs font-semibold tracking-wide cursor-pointer transition-colors whitespace-nowrap ${
+                              addedId === `${product.id}-1`
+                                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                                : 'outline-button'
+                            }`}
+                          >
+                            {addedId === `${product.id}-1` ? (
+                              <>
+                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>{t.catalog.added}</span>
+                              </>
+                            ) : (
+                              <span>
+                                {hasVariants || isDukandar
+                                  ? `${t.catalog.addToBag} · ${formatINR(
+                                      isDukandar ? getDukandarPrice(chosenPrice, product) : chosenPrice
+                                    )}${isDukandar ? ' USP' : ''}`
+                                  : t.catalog.addToBag}
+                              </span>
+                            )}
+                          </button>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {BULK_SHORTCUTS.map((qty) => (
+                              <button
+                                key={qty}
+                                type="button"
+                                onClick={() => handleQuickAdd(product, qty)}
+                                className={`rounded-sm border px-2 py-1.5 text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
+                                  addedId === `${product.id}-${qty}`
+                                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                                    : 'border-[var(--line)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--ink-primary)]'
+                                }`}
+                              >
+                                {addedId === `${product.id}-${qty}` ? `Added` : `+${qty}`}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onSelectProduct(product)}
+                          className="outline-button w-full inline-flex items-center justify-center gap-1.5 rounded-sm px-4 py-2.5 text-xs font-semibold cursor-pointer"
+                        >
+                          <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Notify me when back</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </article>
               );
             })}
+          </div>
+        )}
+
+        {/* Recently Viewed Strip */}
+        {recentProducts.length > 0 && (
+          <div className="mt-14 border-t border-[var(--line)] pt-8 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-2xl font-semibold text-[var(--ink-primary)]">
+                Recently Viewed
+              </h3>
+              <span className="text-xs text-[var(--ink-muted)] tabular-nums">
+                {recentProducts.length} item{recentProducts.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+              {recentProducts.map((rp) => (
+                <button
+                  key={rp.id}
+                  type="button"
+                  onClick={() => onSelectProduct(rp)}
+                  className="surface-card rounded-sm overflow-hidden text-left cursor-pointer group"
+                >
+                  <div className="aspect-[4/3] w-full overflow-hidden">
+                    <ProductArtwork product={rp} className="h-full w-full" compact />
+                  </div>
+                  <div className="p-2.5 space-y-0.5">
+                    <div className="text-xs font-medium text-[var(--ink-primary)] truncate group-hover:text-[var(--accent)]">
+                      {rp.name}
+                    </div>
+                    <div className="text-[11px] font-semibold tabular-nums text-[var(--accent-gold)]">
+                      {formatProductPriceDisplay(rp, currentUser?.role)}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </section>

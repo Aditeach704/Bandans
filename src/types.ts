@@ -1,4 +1,4 @@
-export type ProductCategory = 'agarbatti' | 'dhoop' | 'dhuno' | 'puja';
+export type ProductCategory = 'agarbatti' | 'dhoop' | 'dhuno' | 'puja' | 'combo';
 
 export type LanguageCode = 'en' | 'bn' | 'hi';
 
@@ -29,6 +29,8 @@ export interface Product {
   description: string;
   image: string;
   stock: number;
+  isCombo?: boolean;
+  bundleItems?: string;
   updatedAt?: string;
 }
 
@@ -100,6 +102,7 @@ export interface UserProfile {
   shopAddress?: string;
   gstNumber?: string;
   defaultAddress?: UserAddress;
+  wishlist?: string[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -187,6 +190,8 @@ export interface Order {
   rawSubtotal?: number;
   bulkDiscount?: number;
   subtotal: number;
+  couponCode?: string;
+  couponDiscount?: number;
   shipping: number;
   tip?: number;
   total: number;
@@ -201,13 +206,123 @@ export interface Order {
 
 export interface AdminNotification {
   id: string;
-  type: 'order_completed' | 'order_placed' | 'order_updated';
+  type: 'order_completed' | 'order_placed' | 'order_updated' | 'manager_report';
   orderId: string;
   message: string;
   actorName: string;
   actorRole: UserRole;
   createdAt: string;
   read: boolean;
+}
+
+export type StaffDepartment = 'manufacturer' | 'delivery' | 'manager';
+
+export interface AdminInvite {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  active: boolean;
+  addedBy: string;
+  isPrimary?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StaffMemberProfile extends UserProfile {
+  department?: StaffDepartment;
+}
+
+export type ManufacturingUnit = 'pcs' | 'packs' | 'boxes' | 'kg';
+
+export interface ManufacturingLog {
+  id: string;
+  date: string;
+  productId?: string;
+  productName: string;
+  quantity: number;
+  unit: ManufacturingUnit;
+  unitCost: number;
+  totalCost: number;
+  notes: string;
+  loggedByUid: string;
+  loggedByName: string;
+  loggedByEmail: string;
+  createdAt: string;
+}
+
+export type DeliveryPaymentMode = 'cash' | 'upi' | 'mixed';
+
+export interface DeliveryLog {
+  id: string;
+  date: string;
+  orderId?: string;
+  recipientName?: string;
+  itemsSummary: string;
+  deliveredQty: number;
+  pendingQty: number;
+  timeTakenMinutes: number;
+  moneyCollected: number;
+  paymentMode: DeliveryPaymentMode;
+  notes: string;
+  loggedByUid: string;
+  loggedByName: string;
+  loggedByEmail: string;
+  createdAt: string;
+}
+
+export interface ManagerReport {
+  id: string;
+  date: string;
+  periodLabel: string;
+  totalRevenue: number;
+  cashCollected: number;
+  manufacturingCost: number;
+  extraExpenses: number;
+  totalProfit: number;
+  totalManufacturedUnits: number;
+  totalDeliveredQty: number;
+  totalLeftToDeliver: number;
+  totalDeliveryMinutes: number;
+  totalOrders: number;
+  deliveredOrders: number;
+  pendingOrders: number;
+  notes: string;
+  status: 'Submitted' | 'Reviewed';
+  sentByUid: string;
+  sentByName: string;
+  sentByEmail: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomerNotification {
+  id: string;
+  userId: string;
+  orderId: string;
+  status: OrderStatus;
+  message: string;
+  createdAt: string;
+  read: boolean;
+}
+
+export interface Coupon {
+  code: string;
+  title: string;
+  discountType: 'percent' | 'flat';
+  value: number;
+  minOrder: number;
+  active: boolean;
+  updatedAt?: string;
+}
+
+export interface StockAlert {
+  id: string;
+  productId: string;
+  productName: string;
+  contact: string;
+  userId?: string;
+  createdAt: string;
 }
 
 export type AppView = 'home' | 'story' | 'track' | 'faq' | 'auth' | 'account' | 'staff' | 'admin';

@@ -1,8 +1,11 @@
 import type {
   CartItem,
+  Coupon,
   DeliveryDetails,
   HydratedCartLine,
+  Order,
   OrderMode,
+  OrderStatus,
   Product,
   ProductCategory,
   UserRole,
@@ -14,6 +17,113 @@ export const FLAT_SHIPPING_FEE = 0;
 export const MAX_TIP_AMOUNT = 50;
 export const MAX_QTY_PER_ITEM = 50;
 export const LOW_STOCK_THRESHOLD = 20;
+export const DELIVERY_PROMISE = 'Delivery within 48 hours';
+export const CANCELLABLE_STATUSES: OrderStatus[] = ['New', 'Confirmed'];
+export const BULK_SHORTCUTS = [12, 24, 50] as const;
+
+export function canCancelOrder(status: OrderStatus): boolean {
+  return CANCELLABLE_STATUSES.includes(status);
+}
+
+export function computeCouponDiscount(
+  coupon: Coupon | null | undefined,
+  subtotal: number
+): number {
+  const safeSubtotal = Math.max(0, Number(subtotal) || 0);
+  if (!coupon || !coupon.active || safeSubtotal <= 0) return 0;
+  if (safeSubtotal < Math.max(0, Number(coupon.minOrder) || 0)) return 0;
+  const raw =
+    coupon.discountType === 'percent'
+      ? (safeSubtotal * Math.min(60, Math.max(0, Number(coupon.value) || 0))) / 100
+      : Math.max(0, Number(coupon.value) || 0);
+  return Math.round(Math.min(safeSubtotal, raw) * 100) / 100;
+}
+
+export function getRelatedProducts(
+  product: Product,
+  allProducts: Product[],
+  limit = 4
+): Product[] {
+  const others = allProducts.filter((p) => p.id !== product.id);
+  const sameCategory = others.filter((p) => p.category === product.category);
+  const combos = others.filter((p) => p.category === 'combo' && p.category !== product.category);
+  const rest = others.filter(
+    (p) => p.category !== product.category && p.category !== 'combo'
+  );
+  return [...sameCategory, ...combos, ...rest].slice(0, limit);
+}
+
+export interface DailySalesPoint {
+  dateKey: string;
+  label: string;
+  revenue: number;
+  orders: number;
+}
+
+export function computeDailySalesSeries(orders: Order[], days = 14): DailySalesPoint[] {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const points: DailySalesPoint[] = [];
+  const byKey = new Map<string, DailySalesPoint>();
+
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - i);
+    const key = d.toISOString().slice(0, 10);
+    const label = d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+    const pt: DailySalesPoint = { dateKey: key, label, revenue: 0, orders: 0 };
+    points.push(pt);
+    byKey.set(key, pt);
+  }
+
+  for (const order of orders) {
+    if (order.status === 'Cancelled') continue;
+    const d = new Date(order.createdAt);
+    if (Number.isNaN(d.getTime())) continue;
+    const key = d.toISOString().slice(0, 10);
+    const pt = byKey.get(key);
+    if (!pt) continue;
+    pt.revenue = Math.round((pt.revenue + (Number(order.total) || 0)) * 100) / 100;
+    pt.orders += 1;
+  }
+
+  return points;
+}
+
+export interface TopSellingProductRow {
+  productId: string;
+  name: string;
+  unitsSold: number;
+  revenue: number;
+  isBestSeller: boolean;
+}
+
+export function computeTopSellingProducts(
+  orders: Order[],
+  limit = 6
+): TopSellingProductRow[] {
+  const map = new Map<string, { productId: string; name: string; unitsSold: number; revenue: number }>();
+  for (const order of orders) {
+    if (order.status === 'Cancelled') continue;
+    for (const item of order.items) {
+      const baseId = item.productId.split('::')[0];
+      const cleanName = item.name.replace(/\s*\[USP\]$/, '').trim();
+      const prev = map.get(baseId) || {
+        productId: baseId,
+        name: cleanName,
+        unitsSold: 0,
+        revenue: 0,
+      };
+      prev.unitsSold += Math.max(0, Number(item.quantity) || 0);
+      prev.revenue = Math.round((prev.revenue + (Number(item.lineTotal) || 0)) * 100) / 100;
+      map.set(baseId, prev);
+    }
+  }
+  return Array.from(map.values())
+    .sort((a, b) => b.unitsSold - a.unitsSold || b.revenue - a.revenue)
+    .slice(0, limit)
+    .map((row, idx) => ({ ...row, isBestSeller: idx === 0 && row.unitsSold > 0 }));
+}
 
 export const WHOLESALE_TIERS: WholesaleTier[] = [];
 
@@ -245,11 +355,13 @@ export function hydrateCart(
 
 export function calculateTotals(
   lines: { lineTotal: number; rawLineTotal?: number; savings?: number }[],
-  tip = 0
+  tip = 0,
+  couponDiscount = 0
 ): {
   rawSubtotal: number;
   bulkDiscount: number;
   subtotal: number;
+  couponDiscount: number;
   shipping: number;
   tip: number;
   total: number;
@@ -266,15 +378,19 @@ export function calculateTotals(
     ) * 100
   ) / 100;
   const bulkDiscount = Math.max(0, Math.round((rawSubtotal - subtotal) * 100) / 100);
+  const safeCoupon = Math.round(
+    Math.min(subtotal, Math.max(0, Number(couponDiscount) || 0)) * 100
+  ) / 100;
   const shipping = 0;
   const safeTip = subtotal > 0 ? clampTip(tip) : 0;
   return {
     rawSubtotal,
     bulkDiscount,
     subtotal,
+    couponDiscount: safeCoupon,
     shipping,
     tip: safeTip,
-    total: Math.round((subtotal + shipping + safeTip) * 100) / 100,
+    total: Math.round((Math.max(0, subtotal - safeCoupon) + shipping + safeTip) * 100) / 100,
     amountToFreeShipping: 0,
     freeShippingProgress: 100,
   };
@@ -365,6 +481,8 @@ export function getCategoryLabel(category: ProductCategory): string {
       return 'Dhuno';
     case 'puja':
       return 'Puja Essentials';
+    case 'combo':
+      return 'Combo Packs';
   }
 }
 

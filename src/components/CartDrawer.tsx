@@ -1,23 +1,40 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Lock, Minus, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Clock,
+  Lock,
+  Minus,
+  Plus,
+  Printer,
+  Tag,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type {
+  Coupon,
   DeliveryDetails,
   HydratedCartLine,
   LanguageCode,
   Order,
+  Product,
   UserProfile,
 } from '../types';
 import {
   calculateTotals,
   clampTip,
+  computeCouponDiscount,
+  DELIVERY_PROMISE,
   formatINR,
+  formatProductPriceDisplay,
+  getAllowedPrices,
   isDukandarRole,
   MAX_QTY_PER_ITEM,
   MAX_TIP_AMOUNT,
   validateDeliveryDetails,
 } from '../utils/storeLogic';
 import { TRANSLATIONS } from '../utils/i18n';
-import { placeOrder, signInWithGoogleAccount } from '../utils/api';
+import { placeOrder, signInWithGoogleAccount, updateMyProfile } from '../utils/api';
 import { ProductArtwork } from './ProductArtwork';
 
 function GoogleGlyph() {
@@ -47,13 +64,17 @@ interface CartDrawerProps {
   open: boolean;
   initialStep?: 'bag' | 'checkout';
   lines: HydratedCartLine[];
+  allProducts?: Product[];
+  coupons?: Coupon[];
   currentUser?: UserProfile | null;
   lang: LanguageCode;
   onClose: () => void;
+  onAddToCart?: (product: Product, quantity: number, unitPrice?: number) => void;
   onUpdateQty: (productId: string, quantity: number, unitPrice?: number) => void;
   onClearCart: () => void;
   onAuthenticated: (user: UserProfile) => void;
-  onOrderPlaced: (order: Order) => void;
+  onOrderPlaced: (order: Order, updatedUser?: UserProfile) => void;
+  onOpenInvoice?: (order: Order) => void;
   onTrackOrder: (orderId: string) => void;
 }
 
@@ -70,39 +91,69 @@ const EMPTY_DELIVERY: DeliveryDetails = {
 
 type DrawerStep = 'bag' | 'auth' | 'checkout' | 'confirmed';
 
+function hasSavedExpressProfile(user?: UserProfile | null): boolean {
+  if (!user) return false;
+  const phoneDigits = (user.phone || '').replace(/\D/g, '');
+  const addr = user.defaultAddress;
+  return Boolean(
+    phoneDigits.length >= 10 &&
+      addr &&
+      addr.address.trim().length >= 6 &&
+      addr.city.trim().length >= 2 &&
+      /^[0-9]{6}$/.test((addr.pin || '').trim())
+  );
+}
+
 export function CartDrawer({
   open,
   initialStep = 'bag',
   lines,
+  allProducts = [],
+  coupons = [],
   currentUser,
   lang,
   onClose,
+  onAddToCart,
   onUpdateQty,
   onClearCart,
   onAuthenticated,
   onOrderPlaced,
+  onOpenInvoice,
   onTrackOrder,
 }: CartDrawerProps) {
   const t = TRANSLATIONS[lang];
   const [step, setStep] = useState<DrawerStep>(initialStep);
   const [delivery, setDelivery] = useState<DeliveryDetails>(EMPTY_DELIVERY);
+  const [editingAddress, setEditingAddress] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof DeliveryDetails, string>>>({});
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
   const [orderNotice, setOrderNotice] = useState('');
 
-  // Inline checkout auth state (shown only when a guest clicks Proceed to checkout)
+  // Inline checkout auth + one-time onboarding address state
   const [authMode, setAuthMode] = useState<'signup' | 'login' | 'dukan_signup' | 'dukan_login'>('signup');
   const [authName, setAuthName] = useState('');
   const [authShopName, setAuthShopName] = useState('');
   const [authShopAddress, setAuthShopAddress] = useState('');
   const [authPhone, setAuthPhone] = useState('');
+  const [authStreet, setAuthStreet] = useState('');
+  const [authCity, setAuthCity] = useState('');
+  const [authState, setAuthState] = useState('West Bengal');
+  const [authPin, setAuthPin] = useState('');
+  const [authLandmark, setAuthLandmark] = useState('');
   const [authError, setAuthError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
 
+  // Coupon / Festival promo code state
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
+  const [couponError, setCouponError] = useState('');
+
   // Optional delivery tip (₹0 to ₹50)
   const [tipAmount, setTipAmount] = useState<number>(0);
+
+  const isExpressReady = hasSavedExpressProfile(currentUser);
 
   useEffect(() => {
     if (open && lines.length > 0 && initialStep === 'checkout') {
@@ -126,6 +177,9 @@ export function CartDrawer({
       landmark: prev.landmark || currentUser.defaultAddress?.landmark || '',
       notes: prev.notes,
     }));
+    if (hasSavedExpressProfile(currentUser)) {
+      setEditingAddress(false);
+    }
   }, [open, currentUser]);
 
   useEffect(() => {
@@ -141,10 +195,19 @@ export function CartDrawer({
     if (open && step === 'confirmed' && !confirmedOrder) setStep('bag');
   }, [open, step, confirmedOrder]);
 
+  const bagSuggestions = useMemo(() => {
+    if (!allProducts.length || !lines.length) return [];
+    const inBag = new Set(lines.map((l) => l.product.id));
+    return allProducts.filter((p) => !inBag.has(p.id) && p.stock > 0).slice(0, 3);
+  }, [allProducts, lines]);
+
   if (!open) return null;
 
   const isDukandar = isDukandarRole(currentUser?.role);
-  const totals = calculateTotals(lines, tipAmount);
+  const rawSubtotal = lines.reduce((sum, l) => sum + Math.max(0, l.lineTotal), 0);
+  const activeCoupons = coupons.filter((c) => c.active);
+  const couponDiscount = appliedCoupon ? computeCouponDiscount(appliedCoupon, rawSubtotal) : 0;
+  const totals = calculateTotals(lines, tipAmount, couponDiscount);
 
   const handleClose = () => {
     if (step === 'confirmed') {
@@ -155,16 +218,44 @@ export function CartDrawer({
     onClose();
   };
 
+  const handleApplyCoupon = () => {
+    setCouponError('');
+    const code = couponInput.trim().toUpperCase();
+    if (!code) {
+      setCouponError('Enter a promo code.');
+      return;
+    }
+    const found = activeCoupons.find((c) => c.code === code);
+    if (!found) {
+      setCouponError('Invalid or inactive promo code.');
+      return;
+    }
+    const disc = computeCouponDiscount(found, rawSubtotal);
+    if (disc <= 0) {
+      setCouponError(`Minimum order ${formatINR(found.minOrder)} required for ${found.code}.`);
+      return;
+    }
+    setAppliedCoupon(found);
+    setCouponInput(found.code);
+  };
+
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError('');
+    const useSaved = isExpressReady && !editingAddress && currentUser?.defaultAddress;
     const lockedDelivery: DeliveryDetails = {
-      ...delivery,
       recipient: currentUser?.name || delivery.recipient,
       phone: currentUser?.phone || delivery.phone,
+      address: useSaved ? currentUser!.defaultAddress!.address : delivery.address,
+      city: useSaved ? currentUser!.defaultAddress!.city : delivery.city,
+      state: useSaved ? currentUser!.defaultAddress!.state || 'West Bengal' : delivery.state,
+      pin: useSaved ? currentUser!.defaultAddress!.pin : delivery.pin,
+      landmark: useSaved ? currentUser!.defaultAddress!.landmark || '' : delivery.landmark,
+      notes: delivery.notes,
     };
     const check = validateDeliveryDetails(lockedDelivery);
     if (!check.valid) {
+      setEditingAddress(true);
       setFieldErrors(check.errors);
       setSubmitError('Please review the highlighted delivery address fields.');
       return;
@@ -181,16 +272,27 @@ export function CartDrawer({
         delivery: lockedDelivery,
         paymentMethod: 'cod',
         tip: clampTip(tipAmount),
+        couponCode: appliedCoupon && couponDiscount > 0 ? appliedCoupon.code : undefined,
+        saveProfileAddress: true,
       });
       setConfirmedOrder(result.order);
       setOrderNotice(result.notice);
-      onOrderPlaced(result.order);
+      onOrderPlaced(result.order, result.updatedUser);
       onClearCart();
       setTipAmount(0);
+      setAppliedCoupon(null);
+      setCouponInput('');
+      setCouponError('');
+      setEditingAddress(false);
       setDelivery({
         ...EMPTY_DELIVERY,
-        recipient: currentUser?.name || '',
-        phone: currentUser?.phone || '',
+        recipient: (result.updatedUser || currentUser)?.name || '',
+        phone: (result.updatedUser || currentUser)?.phone || '',
+        address: (result.updatedUser || currentUser)?.defaultAddress?.address || '',
+        city: (result.updatedUser || currentUser)?.defaultAddress?.city || '',
+        state: (result.updatedUser || currentUser)?.defaultAddress?.state || 'West Bengal',
+        pin: (result.updatedUser || currentUser)?.defaultAddress?.pin || '',
+        landmark: (result.updatedUser || currentUser)?.defaultAddress?.landmark || '',
       });
       setStep('confirmed');
     } catch (err) {
@@ -208,17 +310,32 @@ export function CartDrawer({
   const handleInlineAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
-    if (authMode === 'dukan_signup') {
-      if (authName.trim().length < 2) {
-        setAuthError('Enter the shop owner name.');
-        return;
-      }
+    const needsOnboarding = authMode === 'signup' || authMode === 'dukan_signup';
+    if (needsOnboarding) {
       if (authPhone.replace(/\D/g, '').length < 10) {
         setAuthError('Enter a valid 10-digit mobile number.');
         return;
       }
-      if (authShopName.trim().length < 2) {
-        setAuthError('Enter your Dukan / Shop name.');
+      if (authMode === 'dukan_signup') {
+        if (authName.trim().length < 2) {
+          setAuthError('Enter the shop owner name.');
+          return;
+        }
+        if (authShopName.trim().length < 2) {
+          setAuthError('Enter your Dukan / Shop name.');
+          return;
+        }
+      }
+      if (authStreet.trim().length < 6) {
+        setAuthError('Enter your complete delivery street address.');
+        return;
+      }
+      if (authCity.trim().length < 2) {
+        setAuthError('Enter your city or town.');
+        return;
+      }
+      if (!/^[0-9]{6}$/.test(authPin.trim())) {
+        setAuthError('Enter a valid 6-digit PIN code.');
         return;
       }
     }
@@ -237,7 +354,36 @@ export function CartDrawer({
         shopName: authShopName.trim() || undefined,
         shopAddress: authShopAddress.trim() || undefined,
       });
-      onAuthenticated(res.user);
+      let finalUser = res.user;
+      if (needsOnboarding && authStreet.trim().length >= 6 && /^[0-9]{6}$/.test(authPin.trim())) {
+        try {
+          finalUser = await updateMyProfile({
+            name: res.user.name,
+            phone: authPhone.trim() || res.user.phone,
+            defaultAddress: {
+              address: authStreet.trim(),
+              city: authCity.trim(),
+              state: authState.trim() || 'West Bengal',
+              pin: authPin.trim(),
+              landmark: authLandmark.trim(),
+            },
+          });
+        } catch {
+          // Proceed to checkout where address is pre-filled for fallback save.
+        }
+        setDelivery({
+          recipient: finalUser.name,
+          phone: authPhone.trim() || finalUser.phone,
+          address: authStreet.trim(),
+          city: authCity.trim(),
+          state: authState.trim() || 'West Bengal',
+          pin: authPin.trim(),
+          landmark: authLandmark.trim(),
+          notes: '',
+        });
+      }
+      onAuthenticated(finalUser);
+      setEditingAddress(false);
       setStep('checkout');
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Could not sign in with Google.');
@@ -307,59 +453,109 @@ export function CartDrawer({
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-6 py-5">
           {step === 'confirmed' && confirmedOrder ? (
-            <div className="space-y-5 py-3">
+            <div className="space-y-5 py-2">
               <div className="flex items-start gap-3">
                 <CheckCircle2 className="h-6 w-6 text-[var(--success)] shrink-0 mt-0.5" />
                 <div>
                   <div className="font-display text-2xl font-semibold text-[var(--ink-primary)]">
-                    Thank you, {confirmedOrder.delivery.recipient}
+                    Order Confirmed, {confirmedOrder.delivery.recipient}
                   </div>
-                  <p className="mt-1 text-sm text-[var(--ink-muted)]">{orderNotice}</p>
+                  <p className="mt-1 text-xs text-[var(--ink-muted)]">{orderNotice}</p>
                 </div>
               </div>
 
-              <div className="surface-subtle rounded-md p-5 space-y-2.5 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-[var(--ink-muted)]">Order ID</span>
-                  <span className="tabular-nums font-bold text-[var(--accent)]">{confirmedOrder.id}</span>
+              {/* Order Transcript */}
+              <div className="surface-subtle rounded-md border border-[var(--line)] p-5 space-y-3 text-xs">
+                <div className="flex items-center justify-between border-b border-[var(--line)] pb-2">
+                  <span className="font-bold uppercase tracking-wider text-[var(--accent-gold)]">
+                    Order Transcript
+                  </span>
+                  <span className="tabular-nums font-bold text-[var(--accent)]">
+                    {confirmedOrder.id}
+                  </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-[var(--ink-muted)]">Status</span>
-                  <span className="text-[var(--ink-primary)] font-medium">{confirmedOrder.status}</span>
+
+                <div className="inline-flex items-center gap-1.5 text-[var(--success)] font-semibold">
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{DELIVERY_PROMISE}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-[var(--ink-muted)]">Payment</span>
-                  <span className="text-[var(--ink-primary)] font-medium">Cash on Delivery</span>
+
+                <div className="divide-y divide-[var(--line)]">
+                  {confirmedOrder.items.map((item) => (
+                    <div key={`${item.productId}-${item.unitPrice}`} className="flex justify-between gap-2 py-1.5">
+                      <span className="text-[var(--ink-primary)]">
+                        {item.name} × {item.quantity}
+                      </span>
+                      <span className="tabular-nums font-medium text-[var(--ink-primary)]">
+                        {formatINR(item.lineTotal)}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-[var(--ink-muted)]">Shipping</span>
-                  <span className="text-[var(--success)] font-medium">Free (₹0)</span>
-                </div>
-                {(confirmedOrder.tip ?? 0) > 0 && (
+
+                <div className="border-t border-[var(--line)] pt-2.5 space-y-1.5">
                   <div className="flex justify-between">
-                    <span className="text-[var(--ink-muted)]">Delivery tip</span>
-                    <span className="tabular-nums text-[var(--ink-primary)] font-medium">
-                      {formatINR(confirmedOrder.tip || 0)}
+                    <span className="text-[var(--ink-muted)]">Payment</span>
+                    <span className="text-[var(--ink-primary)] font-medium">Cash on Delivery</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[var(--ink-muted)]">Subtotal</span>
+                    <span className="tabular-nums text-[var(--ink-primary)]">
+                      {formatINR(confirmedOrder.subtotal)}
                     </span>
                   </div>
-                )}
-                <div className="border-t border-[var(--line)] pt-2.5 flex justify-between font-bold text-[var(--ink-primary)]">
-                  <span>{t.cart.total}</span>
-                  <span className="tabular-nums text-[var(--accent)]">{formatINR(confirmedOrder.total)}</span>
+                  {(confirmedOrder.couponDiscount ?? 0) > 0 && (
+                    <div className="flex justify-between text-[var(--success)]">
+                      <span>Coupon ({confirmedOrder.couponCode})</span>
+                      <span className="tabular-nums">−{formatINR(confirmedOrder.couponDiscount || 0)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span className="text-[var(--ink-muted)]">Shipping</span>
+                    <span className="text-[var(--success)] font-medium">Free (₹0)</span>
+                  </div>
+                  {(confirmedOrder.tip ?? 0) > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-[var(--ink-muted)]">Delivery tip</span>
+                      <span className="tabular-nums text-[var(--ink-primary)] font-medium">
+                        {formatINR(confirmedOrder.tip || 0)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="border-t border-[var(--line)] pt-2 flex justify-between text-sm font-bold text-[var(--ink-primary)]">
+                    <span>{t.cart.total}</span>
+                    <span className="tabular-nums text-[var(--accent)]">{formatINR(confirmedOrder.total)}</span>
+                  </div>
+                </div>
+
+                <div className="border-t border-[var(--line)] pt-2 text-[var(--ink-muted)]">
+                  Deliver to: <span className="text-[var(--ink-primary)]">{confirmedOrder.delivery.address}, {confirmedOrder.delivery.city} {confirmedOrder.delivery.pin}</span>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const id = confirmedOrder.id;
-                  handleClose();
-                  onTrackOrder(id);
-                }}
-                className="gold-button w-full rounded-sm py-3 text-xs font-semibold cursor-pointer"
-              >
-                {t.nav.track}
-              </button>
+              <div className="space-y-2.5">
+                {onOpenInvoice && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenInvoice(confirmedOrder)}
+                    className="gold-button w-full inline-flex items-center justify-center gap-2 rounded-sm py-3 text-xs font-semibold cursor-pointer"
+                  >
+                    <Printer className="h-4 w-4" aria-hidden="true" />
+                    <span>Print / Save Bill (PDF)</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = confirmedOrder.id;
+                    handleClose();
+                    onTrackOrder(id);
+                  }}
+                  className="outline-button w-full rounded-sm py-2.5 text-xs font-semibold cursor-pointer"
+                >
+                  {t.nav.track}
+                </button>
+              </div>
             </div>
           ) : step === 'bag' ? (
             lines.length === 0 ? (
@@ -378,9 +574,10 @@ export function CartDrawer({
               </div>
             ) : (
               <div className="space-y-5">
-                <div className="flex items-center justify-between border-b border-[var(--line)] pb-3 text-xs">
-                  <span className="font-medium text-[var(--success)]">
-                    Free shipping on all orders (₹0)
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[var(--success)]">
+                    <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{DELIVERY_PROMISE} · Free shipping (₹0)</span>
                   </span>
                   {isDukandar && (
                     <span className="font-semibold text-[var(--accent-gold)]">
@@ -397,7 +594,7 @@ export function CartDrawer({
                           <ProductArtwork product={product} className="h-full w-full" compact />
                         </div>
                         <div className="flex flex-1 flex-col min-w-0">
-                          <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
                               <h3 className="font-display text-lg font-semibold text-[var(--ink-primary)] truncate">
                                 {product.name}
@@ -466,6 +663,47 @@ export function CartDrawer({
                     )
                   )}
                 </div>
+
+                {/* Compact Related Items Suggestions */}
+                {bagSuggestions.length > 0 && onAddToCart && (
+                  <div className="border-t border-[var(--line)] pt-4 space-y-2.5">
+                    <div className="text-xs font-semibold text-[var(--accent-gold)]">
+                      You might also like
+                    </div>
+                    <div className="space-y-2">
+                      {bagSuggestions.map((item) => {
+                        const basePrice = getAllowedPrices(item)[0];
+                        return (
+                          <div
+                            key={item.id}
+                            className="flex items-center justify-between gap-2 rounded-sm border border-[var(--line)] bg-[var(--bg-subtle)] p-2"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="h-10 w-12 shrink-0 overflow-hidden rounded-sm">
+                                <ProductArtwork product={item} className="h-full w-full" compact />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-xs font-medium text-[var(--ink-primary)] truncate">
+                                  {item.name}
+                                </div>
+                                <div className="text-[11px] tabular-nums text-[var(--accent-gold)]">
+                                  {formatProductPriceDisplay(item, currentUser?.role)}
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onAddToCart(item, 1, basePrice)}
+                              className="outline-button shrink-0 rounded-sm px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                            >
+                              + Add
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )
           ) : step === 'auth' ? (
@@ -541,99 +779,160 @@ export function CartDrawer({
                 </div>
               )}
 
-              {authMode === 'signup' && (
+              {(authMode === 'signup' || authMode === 'dukan_signup') && (
                 <div className="space-y-3">
+                  <div className="rounded-sm border border-[var(--accent-gold)]/30 bg-[var(--accent-gold-bg)] px-3 py-2 text-[11px] text-[var(--accent-gold)]">
+                    Enter your phone &amp; delivery address once — next time you can order with 1 click on Cash on Delivery!
+                  </div>
+
+                  {authMode === 'dukan_signup' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="bag-name" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                          Owner name *
+                        </label>
+                        <input
+                          id="bag-name"
+                          type="text"
+                          required
+                          value={authName}
+                          onChange={(e) => setAuthName(e.target.value)}
+                          placeholder="Owner full name"
+                          className="field-input rounded-sm px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="bag-shop-name" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                          Dukan / Shop name *
+                        </label>
+                        <input
+                          id="bag-shop-name"
+                          type="text"
+                          required
+                          value={authShopName}
+                          onChange={(e) => setAuthShopName(e.target.value)}
+                          placeholder="e.g. Maa Kali Bhandar"
+                          className="field-input rounded-sm px-3 py-2 text-sm"
+                        />
+                      </div>
+                    </div>
+                  )}
+
                   <div>
                     <label htmlFor="bag-phone" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                      Phone number (optional — speeds up delivery)
+                      10-digit mobile number *
                     </label>
                     <input
                       id="bag-phone"
                       type="tel"
+                      required
                       value={authPhone}
                       onChange={(e) => setAuthPhone(e.target.value)}
                       placeholder="10-digit mobile"
                       className="field-input rounded-sm px-3 py-2 text-sm tabular-nums"
                     />
                   </div>
-                  <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
-                    Tap <strong className="text-[var(--ink-primary)]">Continue with Google</strong> below
-                    to sign up instantly without remembering a password. Your orders sync across all phones.
-                  </p>
-                </div>
-              )}
 
-              {authMode === 'dukan_signup' && (
-                <div className="space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="bag-street" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                      Full street address *
+                    </label>
+                    <textarea
+                      id="bag-street"
+                      rows={2}
+                      required
+                      value={authStreet}
+                      onChange={(e) => setAuthStreet(e.target.value)}
+                      placeholder="House / Lane / Area"
+                      className="field-input rounded-sm px-3 py-2 text-sm"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label htmlFor="bag-name" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                        Owner name *
+                      <label htmlFor="bag-city" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                        City / Town *
                       </label>
                       <input
-                        id="bag-name"
+                        id="bag-city"
                         type="text"
                         required
-                        value={authName}
-                        onChange={(e) => setAuthName(e.target.value)}
-                        placeholder="Owner full name"
+                        value={authCity}
+                        onChange={(e) => setAuthCity(e.target.value)}
+                        placeholder="e.g. Bhadreswar"
                         className="field-input rounded-sm px-3 py-2 text-sm"
                       />
                     </div>
                     <div>
-                      <label htmlFor="bag-phone" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                        Phone number *
+                      <label htmlFor="bag-pin" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                        6-digit PIN *
                       </label>
                       <input
-                        id="bag-phone"
-                        type="tel"
+                        id="bag-pin"
+                        type="text"
                         required
-                        value={authPhone}
-                        onChange={(e) => setAuthPhone(e.target.value)}
-                        placeholder="10-digit mobile"
+                        maxLength={6}
+                        inputMode="numeric"
+                        value={authPin}
+                        onChange={(e) => setAuthPin(e.target.value.replace(/\D/g, ''))}
+                        placeholder="712124"
                         className="field-input rounded-sm px-3 py-2 text-sm tabular-nums"
                       />
                     </div>
                   </div>
-                  <div>
-                    <label htmlFor="bag-shop-name" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                      Dukan / Shop name *
-                    </label>
-                    <input
-                      id="bag-shop-name"
-                      type="text"
-                      required
-                      value={authShopName}
-                      onChange={(e) => setAuthShopName(e.target.value)}
-                      placeholder="e.g. Maa Kali Bhandar"
-                      className="field-input rounded-sm px-3 py-2 text-sm"
-                    />
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="bag-state" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                        State *
+                      </label>
+                      <input
+                        id="bag-state"
+                        type="text"
+                        required
+                        value={authState}
+                        onChange={(e) => setAuthState(e.target.value)}
+                        className="field-input rounded-sm px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="bag-landmark" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                        Landmark
+                      </label>
+                      <input
+                        id="bag-landmark"
+                        type="text"
+                        value={authLandmark}
+                        onChange={(e) => setAuthLandmark(e.target.value)}
+                        placeholder="Optional"
+                        className="field-input rounded-sm px-3 py-2 text-sm"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label htmlFor="bag-shop-addr" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                      Shop address (optional)
-                    </label>
-                    <input
-                      id="bag-shop-addr"
-                      type="text"
-                      value={authShopAddress}
-                      onChange={(e) => setAuthShopAddress(e.target.value)}
-                      placeholder="Market / Area"
-                      className="field-input rounded-sm px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
-                    Then tap <strong className="text-[var(--ink-primary)]">Register Dukan with Google</strong>{' '}
-                    below to unlock USP wholesale prices on every product.
-                  </p>
+
+                  {authMode === 'dukan_signup' && (
+                    <div>
+                      <label htmlFor="bag-shop-addr" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                        Shop landmark / market (optional)
+                      </label>
+                      <input
+                        id="bag-shop-addr"
+                        type="text"
+                        value={authShopAddress}
+                        onChange={(e) => setAuthShopAddress(e.target.value)}
+                        placeholder="Market / Area"
+                        className="field-input rounded-sm px-3 py-2 text-sm"
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 
               {(authMode === 'login' || authMode === 'dukan_login') && (
                 <div className="surface-subtle rounded-sm border border-[var(--line)] p-4 text-xs leading-relaxed text-[var(--ink-secondary)]">
                   {authMode === 'dukan_login'
-                    ? 'Sign in with the Google account linked to your Dukan Registration to unlock USP prices instantly.'
-                    : 'Sign in with your Google account to view your saved address and complete checkout.'}
+                    ? 'Sign in with the Google account linked to your Dukan Registration to unlock USP prices and express checkout.'
+                    : 'Sign in with Google to use your saved delivery address for one-click Cash on Delivery checkout.'}
                 </div>
               )}
             </form>
@@ -644,127 +943,237 @@ export function CartDrawer({
                   {submitError}
                 </div>
               )}
-              {/* Locked Account Details (read-only) */}
-              <div className="surface-subtle rounded-md border border-[var(--line)] p-4 space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-gold)]">
-                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Account details (locked — cannot be changed here)</span>
+
+              <div className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--success)]">
+                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{DELIVERY_PROMISE} · Free shipping (₹0)</span>
+              </div>
+
+              {/* Express Checkout Saved Address Card vs Editable Form */}
+              {isExpressReady && !editingAddress && currentUser?.defaultAddress ? (
+                <div className="surface-subtle rounded-md border border-[var(--accent-gold)]/35 p-4 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent-gold)]">
+                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Express Checkout — Saved Address</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEditingAddress(true)}
+                      className="text-[var(--accent)] underline underline-offset-4 cursor-pointer"
+                    >
+                      Change address
+                    </button>
+                  </div>
+                  <div className="text-sm font-semibold text-[var(--ink-primary)]">
+                    {currentUser.name}
+                  </div>
+                  <div className="tabular-nums text-[var(--ink-secondary)]">{currentUser.phone}</div>
+                  <div className="text-[var(--ink-secondary)] leading-relaxed">
+                    {currentUser.defaultAddress.address}, {currentUser.defaultAddress.city},{' '}
+                    {currentUser.defaultAddress.state} {currentUser.defaultAddress.pin}
+                    {currentUser.defaultAddress.landmark
+                      ? ` (${currentUser.defaultAddress.landmark})`
+                      : ''}
+                  </div>
                 </div>
-                <div className="grid gap-1.5 text-xs">
-                  <div className="flex justify-between gap-3">
-                    <span className="text-[var(--ink-muted)]">Name</span>
-                    <span className="font-medium text-[var(--ink-primary)]">
-                      {currentUser?.name || delivery.recipient}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-3">
-                    <span className="text-[var(--ink-muted)]">Phone</span>
-                    <span className="font-medium tabular-nums text-[var(--ink-primary)]">
-                      {currentUser?.phone || delivery.phone}
-                    </span>
-                  </div>
-                  {currentUser?.email && (
-                    <div className="flex justify-between gap-3">
-                      <span className="text-[var(--ink-muted)]">Email</span>
-                      <span className="font-medium text-[var(--ink-primary)] truncate">
-                        {currentUser.email}
+              ) : (
+                <>
+                  <div className="surface-subtle rounded-md border border-[var(--line)] p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-gold)]">
+                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Account details</span>
                       </span>
+                      {isExpressReady && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingAddress(false)}
+                          className="text-xs text-[var(--accent)] underline underline-offset-4 cursor-pointer"
+                        >
+                          Use saved address
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid gap-1 text-xs">
+                      <div className="flex justify-between gap-3">
+                        <span className="text-[var(--ink-muted)]">Name</span>
+                        <span className="font-medium text-[var(--ink-primary)]">
+                          {currentUser?.name || delivery.recipient}
+                        </span>
+                      </div>
+                      {currentUser?.phone && (
+                        <div className="flex justify-between gap-3">
+                          <span className="text-[var(--ink-muted)]">Phone</span>
+                          <span className="font-medium tabular-nums text-[var(--ink-primary)]">
+                            {currentUser.phone}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  {!currentUser?.phone && (
+                    <div>
+                      <label htmlFor="checkout-phone" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                        Delivery phone number *
+                      </label>
+                      <input
+                        id="checkout-phone"
+                        type="tel"
+                        required
+                        value={delivery.phone}
+                        onChange={(e) => updateField('phone', e.target.value)}
+                        placeholder="10-digit mobile number"
+                        className="field-input rounded-sm px-3 py-2 text-sm tabular-nums"
+                      />
+                      {fieldErrors.phone && (
+                        <p className="mt-1 text-xs text-[var(--danger)]">{fieldErrors.phone}</p>
+                      )}
                     </div>
                   )}
-                </div>
-              </div>
-              <div className="text-xs font-medium text-[var(--ink-secondary)] pt-1">
-                Delivery details:
-              </div>
-              {!currentUser?.phone && (
-                <div>
-                  <label htmlFor="checkout-phone" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                    Delivery phone number *
-                  </label>
-                  <input
-                    id="checkout-phone"
-                    type="tel"
-                    required
-                    value={delivery.phone}
-                    onChange={(e) => updateField('phone', e.target.value)}
-                    placeholder="10-digit mobile number"
-                    className="field-input rounded-sm px-3 py-2 text-sm tabular-nums"
-                  />
-                  {fieldErrors.phone && (
-                    <p className="mt-1 text-xs text-[var(--danger)]">{fieldErrors.phone}</p>
-                  )}
-                </div>
+                  <div>
+                    <label htmlFor="address" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                      Full street address *
+                    </label>
+                    <textarea
+                      id="address"
+                      rows={2}
+                      value={delivery.address}
+                      onChange={(e) => updateField('address', e.target.value)}
+                      className="field-input rounded-sm px-3 py-2 text-sm"
+                    />
+                    {fieldErrors.address && <p className="mt-1 text-xs text-[var(--danger)]">{fieldErrors.address}</p>}
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="city" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                        City *
+                      </label>
+                      <input
+                        id="city"
+                        type="text"
+                        value={delivery.city}
+                        onChange={(e) => updateField('city', e.target.value)}
+                        className="field-input rounded-sm px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="pin" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                        6-digit PIN *
+                      </label>
+                      <input
+                        id="pin"
+                        type="text"
+                        maxLength={6}
+                        inputMode="numeric"
+                        value={delivery.pin}
+                        onChange={(e) => updateField('pin', e.target.value.replace(/\D/g, ''))}
+                        className="field-input rounded-sm px-3 py-2 text-sm tabular-nums"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="state" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                        State *
+                      </label>
+                      <input
+                        id="state"
+                        type="text"
+                        value={delivery.state}
+                        onChange={(e) => updateField('state', e.target.value)}
+                        className="field-input rounded-sm px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="landmark" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                        Landmark
+                      </label>
+                      <input
+                        id="landmark"
+                        type="text"
+                        value={delivery.landmark}
+                        onChange={(e) => updateField('landmark', e.target.value)}
+                        className="field-input rounded-sm px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+                </>
               )}
-              <div>
-                <label htmlFor="address" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                  Full street address *
+
+              {/* Coupon / Festival Promo Code */}
+              <div className="space-y-2 pt-1">
+                <label htmlFor="coupon-input" className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
+                  <Tag className="h-3.5 w-3.5 text-[var(--accent-gold)]" aria-hidden="true" />
+                  <span>Festival / Promo Coupon</span>
                 </label>
-                <textarea
-                  id="address"
-                  rows={2}
-                  value={delivery.address}
-                  onChange={(e) => updateField('address', e.target.value)}
-                  className="field-input rounded-sm px-3 py-2 text-sm"
-                />
-                {fieldErrors.address && <p className="mt-1 text-xs text-[var(--danger)]">{fieldErrors.address}</p>}
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="city" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                    City *
-                  </label>
-                  <input
-                    id="city"
-                    type="text"
-                    value={delivery.city}
-                    onChange={(e) => updateField('city', e.target.value)}
-                    className="field-input rounded-sm px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="pin" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                    6-digit PIN *
-                  </label>
-                  <input
-                    id="pin"
-                    type="text"
-                    maxLength={6}
-                    inputMode="numeric"
-                    value={delivery.pin}
-                    onChange={(e) => updateField('pin', e.target.value.replace(/\D/g, ''))}
-                    className="field-input rounded-sm px-3 py-2 text-sm tabular-nums"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="state" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                    State *
-                  </label>
-                  <input
-                    id="state"
-                    type="text"
-                    value={delivery.state}
-                    onChange={(e) => updateField('state', e.target.value)}
-                    className="field-input rounded-sm px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="landmark" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                    Landmark
-                  </label>
-                  <input
-                    id="landmark"
-                    type="text"
-                    value={delivery.landmark}
-                    onChange={(e) => updateField('landmark', e.target.value)}
-                    className="field-input rounded-sm px-3 py-2 text-sm"
-                  />
-                </div>
+                {appliedCoupon && couponDiscount > 0 ? (
+                  <div className="flex items-center justify-between gap-2 rounded-sm border border-[var(--success)]/40 bg-[var(--bg-subtle)] px-3 py-2 text-xs">
+                    <span className="text-[var(--success)] font-semibold">
+                      {appliedCoupon.code} applied (−{formatINR(couponDiscount)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAppliedCoupon(null);
+                        setCouponInput('');
+                        setCouponError('');
+                      }}
+                      className="text-[var(--ink-muted)] hover:text-[var(--danger)] underline cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex gap-2">
+                    <input
+                      id="coupon-input"
+                      type="text"
+                      value={couponInput}
+                      onChange={(e) => {
+                        setCouponInput(e.target.value.toUpperCase());
+                        setCouponError('');
+                      }}
+                      placeholder="e.g. PUJA10"
+                      className="field-input flex-1 rounded-sm px-3 py-2 text-xs uppercase tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleApplyCoupon}
+                      className="outline-button rounded-sm px-4 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                )}
+                {couponError && <p className="text-xs text-[var(--danger)]">{couponError}</p>}
+                {activeCoupons.length > 0 && !appliedCoupon && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeCoupons.slice(0, 3).map((c) => (
+                      <button
+                        key={c.code}
+                        type="button"
+                        onClick={() => {
+                          setCouponInput(c.code);
+                          const disc = computeCouponDiscount(c, rawSubtotal);
+                          if (disc > 0) {
+                            setAppliedCoupon(c);
+                            setCouponError('');
+                          } else {
+                            setCouponError(`Min order ${formatINR(c.minOrder)} for ${c.code}.`);
+                          }
+                        }}
+                        className="rounded-sm border border-[var(--line)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-gold)] hover:border-[var(--accent-gold)] cursor-pointer"
+                      >
+                        {c.code}: {c.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Optional Delivery Tip (up to ₹50) */}
-              <fieldset className="pt-2 space-y-2">
+              <fieldset className="pt-1 space-y-2">
                 <legend className="text-xs font-medium text-[var(--ink-secondary)]">
                   Optional delivery tip (your choice, max ₹{MAX_TIP_AMOUNT})
                 </legend>
@@ -797,7 +1206,7 @@ export function CartDrawer({
                 </div>
               </fieldset>
 
-              <fieldset className="pt-2 space-y-2">
+              <fieldset className="pt-1 space-y-2">
                 <legend className="text-xs font-medium text-[var(--ink-secondary)] mb-1">
                   Payment method (Cash on Delivery only)
                 </legend>
@@ -846,6 +1255,12 @@ export function CartDrawer({
                 <span>{t.cart.subtotal}</span>
                 <span className="tabular-nums">{formatINR(totals.subtotal)}</span>
               </div>
+              {totals.couponDiscount > 0 && appliedCoupon && (
+                <div className="flex justify-between text-[var(--success)] font-medium">
+                  <span>Coupon ({appliedCoupon.code})</span>
+                  <span className="tabular-nums">−{formatINR(totals.couponDiscount)}</span>
+                </div>
+              )}
               <div className="flex justify-between text-[var(--ink-secondary)]">
                 <span>{t.cart.shipping}</span>
                 <span className="tabular-nums font-medium text-[var(--success)]">
@@ -908,7 +1323,9 @@ export function CartDrawer({
                 disabled={submitting}
                 className="gold-button w-full rounded-sm py-3 text-xs font-semibold cursor-pointer"
               >
-                {submitting ? 'Placing order…' : `${t.cart.placeOrder} · ${formatINR(totals.total)}`}
+                {submitting
+                  ? 'Placing order…'
+                  : `Place Order (Cash on Delivery) · ${formatINR(totals.total)}`}
               </button>
             )}
           </div>

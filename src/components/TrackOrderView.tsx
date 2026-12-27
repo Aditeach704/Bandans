@@ -1,20 +1,35 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, Search } from 'lucide-react';
-import type { Order } from '../types';
-import { lookupOrder } from '../utils/api';
-import { buildGoogleMapsUrl, formatINR } from '../utils/storeLogic';
+import { Clock, ExternalLink, Printer, Search } from 'lucide-react';
+import type { Order, UserProfile } from '../types';
+import { cancelMyOrder, lookupOrder } from '../utils/api';
+import {
+  buildGoogleMapsUrl,
+  canCancelOrder,
+  DELIVERY_PROMISE,
+  formatINR,
+} from '../utils/storeLogic';
 
 interface TrackOrderViewProps {
   initialOrderId?: string;
+  currentUser?: UserProfile | null;
+  onOpenInvoice?: (order: Order) => void;
+  onNotify?: (msg: string, isError?: boolean) => void;
 }
 
 const PROGRESS_STEPS = ['New', 'Confirmed', 'Packed', 'Out for delivery', 'Delivered'];
 
-export function TrackOrderView({ initialOrderId = '' }: TrackOrderViewProps) {
+export function TrackOrderView({
+  initialOrderId = '',
+  currentUser,
+  onOpenInvoice,
+  onNotify,
+}: TrackOrderViewProps) {
   const [orderId, setOrderId] = useState(initialOrderId);
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   const runLookup = async (idToFetch: string) => {
     const clean = idToFetch.trim();
@@ -25,6 +40,7 @@ export function TrackOrderView({ initialOrderId = '' }: TrackOrderViewProps) {
     setLoading(true);
     setError('');
     setOrder(null);
+    setConfirmCancel(false);
     try {
       const found = await lookupOrder(clean);
       setOrder(found);
@@ -47,9 +63,26 @@ export function TrackOrderView({ initialOrderId = '' }: TrackOrderViewProps) {
     runLookup(orderId);
   };
 
-  const activeStepIndex = order
-    ? PROGRESS_STEPS.indexOf(order.status)
-    : -1;
+  const handleCancelOrder = async () => {
+    if (!order) return;
+    setCancelling(true);
+    try {
+      const updated = await cancelMyOrder(order.id);
+      setOrder(updated);
+      setConfirmCancel(false);
+      onNotify?.(`Order ${order.id} cancelled.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not cancel order.';
+      setError(msg);
+      onNotify?.(msg, true);
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const activeStepIndex = order ? PROGRESS_STEPS.indexOf(order.status) : -1;
+  const isOwner = Boolean(order && currentUser && order.userId === currentUser.id);
+  const canOwnerCancel = Boolean(order && isOwner && canCancelOrder(order.status));
 
   return (
     <div className="mx-auto max-w-4xl px-6 py-16 md:py-24 space-y-10">
@@ -61,7 +94,8 @@ export function TrackOrderView({ initialOrderId = '' }: TrackOrderViewProps) {
           Track your order
         </h1>
         <p className="max-w-xl text-base text-[#c9b7ba]">
-          Enter your Bandana's® Agarbatti order ID to check live fulfillment and payment status.
+          Enter your Bandana's® Agarbatti order ID to check live fulfillment, printable bill, and{' '}
+          {DELIVERY_PROMISE.toLowerCase()}.
         </p>
       </div>
 
@@ -106,17 +140,32 @@ export function TrackOrderView({ initialOrderId = '' }: TrackOrderViewProps) {
               <div className="mt-1 font-display text-3xl font-medium text-[#fff7ec] tabular-nums">
                 {order.id}
               </div>
-              <div className="mt-1 text-xs text-[#b8a3a7] tabular-nums">
-                Placed {new Date(order.createdAt).toLocaleString('en-IN')}
+              <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-[#b8a3a7] tabular-nums">
+                <span>Placed {new Date(order.createdAt).toLocaleString('en-IN')}</span>
+                {order.status !== 'Cancelled' && order.status !== 'Delivered' && (
+                  <span className="inline-flex items-center gap-1 font-medium text-[#7ed9a6]">
+                    <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                    {DELIVERY_PROMISE}
+                  </span>
+                )}
               </div>
             </div>
-            <div className="text-sm sm:text-right">
+            <div className="text-sm sm:text-right space-y-1.5">
               <div className="text-xs text-[#b8a3a7]">Status</div>
-              <div className="mt-0.5 text-lg font-medium text-[#e6cb91]">{order.status}</div>
+              <div className="text-lg font-medium text-[#e6cb91]">{order.status}</div>
               <div className="text-xs text-[#c4b2b5]">
-                Payment: {order.paymentStatus} ·{' '}
-                {order.paymentMethod === 'cod' ? 'Cash on Delivery' : 'Online'}
+                Payment: {order.paymentStatus} · Cash on Delivery
               </div>
+              {onOpenInvoice && (
+                <button
+                  type="button"
+                  onClick={() => onOpenInvoice(order)}
+                  className="outline-button inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium cursor-pointer"
+                >
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Print Bill</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -169,6 +218,12 @@ export function TrackOrderView({ initialOrderId = '' }: TrackOrderViewProps) {
                   <span>Subtotal</span>
                   <span className="tabular-nums">{formatINR(order.subtotal)}</span>
                 </div>
+                {(order.couponDiscount ?? 0) > 0 && (
+                  <div className="flex justify-between text-[#7ed9a6]">
+                    <span>Coupon ({order.couponCode})</span>
+                    <span className="tabular-nums">−{formatINR(order.couponDiscount || 0)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-[#b8a3a7]">
                   <span>Shipping</span>
                   <span className="tabular-nums">
@@ -220,6 +275,41 @@ export function TrackOrderView({ initialOrderId = '' }: TrackOrderViewProps) {
               </a>
             </div>
           </div>
+
+          {canOwnerCancel && (
+            <div className="border-t border-[#d9b875]/15 pt-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <span className="text-[#b8a3a7]">
+                You can cancel this order before it is packed.
+              </span>
+              {confirmCancel ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={cancelling}
+                    onClick={handleCancelOrder}
+                    className="rounded-sm border border-[#e08c8c]/60 bg-[#4b141a] px-3.5 py-1.5 font-semibold text-[#ffd7d7] cursor-pointer"
+                  >
+                    {cancelling ? 'Cancelling…' : 'Confirm cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCancel(false)}
+                    className="outline-button rounded-sm px-3.5 py-1.5 cursor-pointer"
+                  >
+                    Keep order
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmCancel(true)}
+                  className="text-[#f0a8a8] underline underline-offset-4 hover:text-[#ffd7d7] cursor-pointer"
+                >
+                  Cancel Order
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

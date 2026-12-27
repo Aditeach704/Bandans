@@ -1,4 +1,4 @@
-import type { Product } from '../types';
+import type { Coupon, Product } from '../types';
 
 export const SEED_PRODUCTS: Product[] = [
   {
@@ -102,6 +102,64 @@ export const SEED_PRODUCTS: Product[] = [
     image: '/images/products/sukh-samriddhi.png',
     stock: 100,
   },
+  {
+    id: 'daily-puja-combo',
+    name: 'Daily Puja Combo (দৈনিক পূজা কম্বো)',
+    category: 'combo',
+    price: 40,
+    pack: 'Combo (4 packs)',
+    description:
+      "Complete everyday worship bundle saving you time and money. Includes White Pack, Red Pack (₹10), Yellow Pack (₹10), and Pujaarchana.",
+    image: '/images/products/puja-chona.jpg',
+    stock: 60,
+    isCombo: true,
+    bundleItems: 'White Pack + Red Pack (₹10) + Yellow Pack (₹10) + Pujaarchana',
+  },
+  {
+    id: 'evening-arati-combo',
+    name: 'Evening Arati Combo (সন্ধ্যা আরতি কম্বো)',
+    category: 'combo',
+    price: 55,
+    pack: 'Combo (4 packs)',
+    description:
+      "Curated evening ritual pack with rich, lingering fragrance. Includes Yellow Pack (₹20), Pink Pack, Hasi Khusi, and Unique.",
+    image: '/images/products/yellow-pack.jpg',
+    stock: 50,
+    isCombo: true,
+    bundleItems: 'Yellow Pack (₹20) + Pink Pack + Hasi Khusi + Unique',
+  },
+  {
+    id: 'festival-puja-combo',
+    name: 'Durga Puja & Festival Combo (উৎসব কম্বো)',
+    category: 'combo',
+    price: 110,
+    pack: 'Combo (6 packs)',
+    description:
+      "Grand festival celebration pack for Durga Puja, Diwali, and family rituals. Includes Fantacy, Sukh Samriddhi, Pujaarchana, Yellow Pack (₹20), Red Pack (₹10), and Pink Pack.",
+    image: '/images/products/sukh-samriddhi.png',
+    stock: 40,
+    isCombo: true,
+    bundleItems: 'Fantacy + Sukh Samriddhi + Pujaarchana + Yellow (₹20) + Red (₹10) + Pink',
+  },
+];
+
+export const SEED_COUPONS: Coupon[] = [
+  {
+    code: 'PUJA10',
+    title: '10% off Puja orders ₹50+',
+    discountType: 'percent',
+    value: 10,
+    minOrder: 50,
+    active: true,
+  },
+  {
+    code: 'FESTIVAL20',
+    title: '₹20 off festival orders ₹120+',
+    discountType: 'flat',
+    value: 20,
+    minOrder: 120,
+    active: true,
+  },
 ];
 
 export const CATEGORY_LABELS: Record<string, string> = {
@@ -110,6 +168,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
   dhoop: 'Dhoop',
   dhuno: 'Dhuno',
   puja: 'Puja',
+  combo: 'Combo Packs',
 };
 
 export const ORDER_STATUS_OPTIONS = [
@@ -168,7 +227,15 @@ export const FAQ_ITEMS = [
     a: 'Choose Dukan Registration in the login/signup section. Once signed in through Dukan Login, every product automatically shows USP shopkeeper prices instead of MRP.',
   },
   {
+    q: 'How fast is delivery?',
+    a: 'All orders are packed promptly and delivered within 48 hours with free shipping (₹0).',
+  },
+  {
+    q: 'Can I cancel my order?',
+    a: 'Yes. You can cancel your order from Account → My Orders or Track Order while its status is New or Confirmed (before it is packed).',
+  },
+  {
     q: 'How can I track an order?',
-    a: 'Visit Track Order in the navigation bar and enter your order ID (starting with BND-) to see the current fulfillment stage, payment status, and delivery details.',
+    a: 'Visit Track Order in the navigation bar and enter your order ID (starting with BND-) to see the current fulfillment stage, payment status, and printable bill.',
   },
 ];
