@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, CheckCircle2, Clock, Heart, LogOut, Printer, Trash2 } from 'lucide-react';
+import { Bell, CheckCircle2, Clock, Heart, LogOut, Printer, RotateCcw, Trash2 } from 'lucide-react';
 import type { CustomerNotification, Order, Product, UserProfile } from '../types';
 import { cancelMyOrder, fetchMyOrders } from '../utils/api';
 import {
@@ -21,6 +21,7 @@ interface UserDashboardViewProps {
   onToggleWishlist: (productId: string) => void;
   onSelectProduct: (product: Product) => void;
   onAddToCart: (product: Product, quantity: number, unitPrice: number) => void;
+  onReorderOrder: (order: Order) => void;
   onOpenInvoice: (order: Order) => void;
   onUserUpdated: (user: UserProfile) => void;
   onLogout: () => void;
@@ -38,6 +39,7 @@ export function UserDashboardView({
   onToggleWishlist,
   onSelectProduct,
   onAddToCart,
+  onReorderOrder,
   onOpenInvoice,
   onUserUpdated,
   onLogout,
@@ -227,6 +229,35 @@ export function UserDashboardView({
           </div>
         ) : (
           <div className="space-y-4">
+            {/* One-Click Reorder Monthly Puja Pack (#7) */}
+            {(() => {
+              const latest = orders.find((o) => o.status !== 'Cancelled');
+              if (!latest) return null;
+              return (
+                <div className="surface-card rounded-sm p-5 flex flex-wrap items-center justify-between gap-4 border border-[#d9b875]/30">
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#e6cb91]">
+                      Quick Repeat Order
+                    </div>
+                    <div className="font-display text-xl text-[#fff7ec]">
+                      Reorder Monthly Puja Pack
+                    </div>
+                    <div className="text-xs text-[#c4b2b5]">
+                      Add all {latest.items.reduce((s, i) => s + i.quantity, 0)} item(s) from{' '}
+                      <span className="font-mono text-[#e6cb91]">{latest.id}</span> ({formatINR(latest.total)}) in one tap.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onReorderOrder(latest)}
+                    className="gold-button inline-flex items-center gap-2 rounded-sm px-5 py-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Reorder Now</span>
+                  </button>
+                </div>
+              );
+            })()}
             {orders.map((order) => {
               const cancellable = canCancelOrder(order.status);
               const confirmingCancel = confirmCancelId === order.id;
@@ -254,6 +285,14 @@ export function UserDashboardView({
                       <span className="text-[#c4b2b5]">
                         Payment: {order.paymentStatus} (COD)
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => onReorderOrder(order)}
+                        className="gold-button inline-flex items-center gap-1 rounded-sm px-2.5 py-1 text-xs font-semibold cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                        <span>Reorder</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => onOpenInvoice(order)}

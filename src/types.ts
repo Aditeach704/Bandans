@@ -125,6 +125,7 @@ export interface Review {
   userName: string;
   rating: number;
   comment: string;
+  photo?: string;
   verifiedBuyer: boolean;
   createdAt: string;
 }
@@ -323,6 +324,55 @@ export interface StockAlert {
   contact: string;
   userId?: string;
   createdAt: string;
+}
+
+export type CreditStatus = 'Pending' | 'Partial' | 'Settled';
+
+export interface CreditLedgerEntry {
+  id: string;
+  shopName: string;
+  ownerName: string;
+  phone: string;
+  orderId?: string;
+  totalAmount: number;
+  paidAmount: number;
+  balance: number;
+  dueDate?: string;
+  status: CreditStatus;
+  notes: string;
+  loggedByUid: string;
+  loggedByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AttendanceStatus = 'Present' | 'Half-day' | 'Absent';
+export type AttendanceRole = 'manufacturer' | 'delivery' | 'manager' | 'other';
+
+export interface AttendanceRecord {
+  id: string;
+  date: string;
+  staffName: string;
+  staffEmail: string;
+  role: AttendanceRole;
+  status: AttendanceStatus;
+  dailyWage: number;
+  payableAmount: number;
+  notes: string;
+  loggedByUid: string;
+  loggedByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FestivalBanner {
+  enabled: boolean;
+  badge: string;
+  title: string;
+  subtitle: string;
+  couponCode: string;
+  ctaLabel: string;
+  updatedAt?: string;
 }
 
 export type AppView = 'home' | 'story' | 'track' | 'faq' | 'auth' | 'account' | 'staff' | 'admin';

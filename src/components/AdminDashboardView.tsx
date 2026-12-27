@@ -4,6 +4,7 @@ import {
   BarChart3,
   Bell,
   Box,
+  CalendarCheck,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -13,6 +14,8 @@ import {
   ImagePlus,
   LayoutDashboard,
   LogOut,
+  MapPin,
+  Megaphone,
   Pencil,
   Plus,
   Printer,
@@ -26,6 +29,7 @@ import {
   Upload,
   User as UserIcon,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import type {
@@ -34,8 +38,11 @@ import type {
   AdminSettings,
   AdminSummary,
   AdminUserRow,
+  AttendanceRecord,
   Coupon,
+  CreditLedgerEntry,
   DeliveryLog,
+  FestivalBanner,
   ManagerReport,
   ManufacturingLog,
   Order,
@@ -68,7 +75,9 @@ import {
   fetchAdminStaff,
   fetchAdminSummary,
   fetchAdminUsers,
+  fetchAttendanceRecords,
   fetchCoupons,
+  fetchCreditLedger,
   fetchDeliveryLogs,
   fetchManagerReports,
   fetchManufacturingLogs,
@@ -96,6 +105,7 @@ import {
   downloadCsvFile,
   formatDurationMinutes,
   getTodayIsoDate,
+  groupOrdersByArea,
 } from '../utils/operationsLogic';
 import {
   buildGoogleMapsUrl,
@@ -115,10 +125,18 @@ import {
   ManufacturerPanel,
 } from './StaffOperationsPanels';
 
+import {
+  AttendancePanel,
+  CreditLedgerPanel,
+  FestivalBannerEditor,
+} from './OperationsAddonPanels';
+
 interface AdminDashboardViewProps {
   user: UserProfile;
   products: Product[];
   coupons: Coupon[];
+  festivalBanner: FestivalBanner;
+  onFestivalBannerChange: (next: FestivalBanner) => void;
   onCouponsChange: (next: Coupon[]) => void;
   onProductsChange: (next: Product[]) => void;
   onOpenInvoice?: (order: Order) => void;
@@ -136,9 +154,12 @@ type AdminTab =
   | 'manufacturing'
   | 'delivery_log'
   | 'ops_hub'
+  | 'credit_ledger'
+  | 'attendance'
   | 'sales'
   | 'products'
   | 'coupons'
+  | 'festival_banner'
   | 'stock_alerts'
   | 'staff'
   | 'users'
@@ -177,6 +198,8 @@ export function AdminDashboardView({
   onProductsChange,
   onOpenInvoice,
   onUserUpdated,
+  festivalBanner,
+  onFestivalBannerChange,
   onNavigateStore,
   onLogout,
   onNotify,
@@ -194,11 +217,14 @@ export function AdminDashboardView({
   const [managerReports, setManagerReports] = useState<ManagerReport[]>([]);
   const [manufacturingLogs, setManufacturingLogs] = useState<ManufacturingLog[]>([]);
   const [deliveryLogs, setDeliveryLogs] = useState<DeliveryLog[]>([]);
+  const [creditEntries, setCreditEntries] = useState<CreditLedgerEntry[]>([]);
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [stockAlertRows, setStockAlertRows] = useState<StockAlert[]>([]);
   const [settings, setSettings] = useState<AdminSettings | null>(null);
 
   // Filters
   const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | OrderStatus>('all');
+  const [orderViewMode, setOrderViewMode] = useState<'list' | 'area'>('list');
   const [orderSearch, setOrderSearch] = useState('');
   const [prodSearch, setProdSearch] = useState('');
   const [prodCategoryFilter, setProdCategoryFilter] = useState<'all' | ProductCategory>('all');
@@ -272,6 +298,8 @@ export function AdminDashboardView({
         notifData,
         couponData,
         alertData,
+        creditData,
+        attData,
       ] = await Promise.all([
         fetchAdminSummary(),
         fetchStaffOrders(),
@@ -285,6 +313,8 @@ export function AdminDashboardView({
         fetchAdminNotifications().catch(() => ({ notifications: [] as AdminNotification[], unreadCount: 0 })),
         fetchCoupons().catch(() => [] as Coupon[]),
         fetchStockAlerts().catch(() => [] as StockAlert[]),
+        fetchCreditLedger().catch(() => [] as CreditLedgerEntry[]),
+        fetchAttendanceRecords().catch(() => [] as AttendanceRecord[]),
       ]);
       setSummary(sumData);
       setOrders(ordData);
@@ -299,6 +329,8 @@ export function AdminDashboardView({
       setUnreadCount(notifData.unreadCount);
       onCouponsChange(couponData);
       setStockAlertRows(alertData);
+      setCreditEntries(creditData);
+      setAttendanceRecords(attData);
       const nextDrafts: Record<
         string,
         { status: OrderStatus; paymentStatus: PaymentStatus; assignedTo: string }
@@ -844,9 +876,12 @@ export function AdminDashboardView({
     manufacturing: 'Manufacturing Logs',
     delivery_log: 'Delivery Runs & Collections',
     ops_hub: 'Operations & Profit Summary',
+    credit_ledger: 'Dukan Credit / Udhar Ledger',
+    attendance: 'Staff Attendance & Wages',
     sales: 'Sales & Best Sellers',
     products: 'Products & Photos',
     coupons: 'Festival Coupons',
+    festival_banner: 'Festival Banner & Announcement',
     stock_alerts: 'Back-in-Stock Alerts',
     staff: 'Team & Admin Access',
     users: 'Customers & Dukan Users',
@@ -935,6 +970,23 @@ export function AdminDashboardView({
           onClick: () => setTab('ops_hub'),
         },
         {
+          id: 'credit_ledger',
+          label: 'Credit / Udhar Ledger',
+          icon: Wallet,
+          count: creditEntries.filter((e) => e.balance > 0).length,
+          highlight: creditEntries.some((e) => e.balance > 0),
+          active: tab === 'credit_ledger',
+          onClick: () => setTab('credit_ledger'),
+        },
+        {
+          id: 'attendance',
+          label: 'Attendance & Wages',
+          icon: CalendarCheck,
+          count: attendanceRecords.length,
+          active: tab === 'attendance',
+          onClick: () => setTab('attendance'),
+        },
+        {
           id: 'sales',
           label: 'Sales & Best Sellers',
           icon: BarChart3,
@@ -962,6 +1014,13 @@ export function AdminDashboardView({
           count: coupons.length,
           active: tab === 'coupons',
           onClick: () => setTab('coupons'),
+        },
+        {
+          id: 'festival_banner',
+          label: 'Festival Banner',
+          icon: Megaphone,
+          active: tab === 'festival_banner',
+          onClick: () => setTab('festival_banner'),
         },
         {
           id: 'stock_alerts',
@@ -1633,6 +1692,37 @@ export function AdminDashboardView({
         />
       )}
 
+      {tab === 'credit_ledger' && (
+        <CreditLedgerPanel
+          entries={creditEntries}
+          isAdmin={true}
+          onAdded={(entry) => setCreditEntries((prev) => [entry, ...prev])}
+          onUpdated={(entry) =>
+            setCreditEntries((prev) => prev.map((e) => (e.id === entry.id ? entry : e)))
+          }
+          onDeleted={(entryId) => setCreditEntries((prev) => prev.filter((e) => e.id !== entryId))}
+          onNotify={onNotify}
+        />
+      )}
+
+      {tab === 'attendance' && (
+        <AttendancePanel
+          records={attendanceRecords}
+          onAdded={(rec) => setAttendanceRecords((prev) => [rec, ...prev])}
+          onDeleted={(attId) => setAttendanceRecords((prev) => prev.filter((r) => r.id !== attId))}
+          onNotify={onNotify}
+        />
+      )}
+
+      {tab === 'festival_banner' && (
+        <FestivalBannerEditor
+          banner={festivalBanner}
+          coupons={coupons}
+          onSaved={onFestivalBannerChange}
+          onNotify={onNotify}
+        />
+      )}
+
       {tab === 'sales' && <SalesInsightsSection orders={orders} />}
 
       {/* PRODUCTS & PHOTOS */}
@@ -2063,6 +2153,18 @@ export function AdminDashboardView({
               </div>
               <button
                 type="button"
+                onClick={() => setOrderViewMode((m) => (m === 'list' ? 'area' : 'list'))}
+                className={`inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium cursor-pointer border ${
+                  orderViewMode === 'area'
+                    ? 'border-[#e6cb91] bg-[#e6cb91]/15 text-[#e6cb91]'
+                    : 'border-[#d9b875]/25 text-[#d8c7c4] hover:border-[#d9b875]/55'
+                }`}
+              >
+                <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{orderViewMode === 'area' ? 'Grouped by Area / PIN' : 'Group by Area / PIN'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   downloadCsvFile(`bandanas-orders-${today}.csv`, buildOrdersCsv(filteredOrders));
                   onNotify(`Exported ${filteredOrders.length} order(s).`);
@@ -2075,11 +2177,56 @@ export function AdminDashboardView({
             </div>
           </div>
 
+          {orderViewMode === 'area' && filteredOrders.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {groupOrdersByArea(filteredOrders).map((grp) => (
+                <div key={grp.key} className="surface-card rounded-sm p-4 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-1.5 text-sm font-semibold text-[#fff7ec]">
+                        <MapPin className="h-3.5 w-3.5 text-[#e6cb91]" />
+                        {grp.city}
+                      </div>
+                      <div className="text-[11px] font-mono text-[#e6cb91]">PIN {grp.pin}</div>
+                    </div>
+                    <div className="text-right tabular-nums">
+                      <div className="text-sm font-semibold text-[#fff7ec]">
+                        {formatINR(grp.totalValue)}
+                      </div>
+                      <div className="text-[10px] text-[#b8a3a7]">
+                        {grp.totalItems} items
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#d9b875]/15 pt-2 text-[11px]">
+                    <span className="text-[#d8c7c4]">
+                      {grp.orderCount} order(s) ·{' '}
+                      <span className={grp.pendingCount > 0 ? 'text-[#e6cb91] font-medium' : 'text-[#7ed9a6]'}>
+                        {grp.pendingCount} pending
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderSearch(grp.pin === '------' ? grp.city : grp.pin);
+                        setOrderViewMode('list');
+                      }}
+                      className="text-[#e6cb91] hover:underline cursor-pointer"
+                    >
+                      View route →
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {filteredOrders.length === 0 ? (
             <div className="surface-card rounded-sm p-12 text-center text-sm text-[#c4b2b5]">
               No matching orders found.
             </div>
           ) : (
+            orderViewMode === 'list' &&
             filteredOrders.map((order) => {
               const draft = orderDrafts[order.id] || {
                 status: order.status,

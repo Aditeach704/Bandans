@@ -6,12 +6,15 @@ import {
   CheckCircle2,
   Clock,
   Heart,
+  MapPin,
   Package,
   Search,
+  Sparkles,
   Star,
   Trash2,
 } from 'lucide-react';
 import type {
+  FestivalBanner,
   LanguageCode,
   Product,
   ProductCategory,
@@ -32,6 +35,7 @@ import {
 } from '../utils/storeLogic';
 import { TRANSLATIONS } from '../utils/i18n';
 import { deleteReview } from '../utils/api';
+import { checkPinDelivery, EXPRESS_48H_PINS, type PinCheckResult } from '../utils/operationsLogic';
 import { ProductArtwork } from './ProductArtwork';
 
 const HERO_IMG = '/src/assets/images/hero_incense_ritual_1798201653836.jpg';
@@ -51,6 +55,7 @@ interface HomeViewProps {
   loadError: string;
   wishlist: string[];
   recentlyViewed: string[];
+  festivalBanner?: FestivalBanner;
   onToggleWishlist: (productId: string) => void;
   onAddToCart: (product: Product, quantity: number, unitPrice: number) => void;
   onSelectProduct: (product: Product) => void;
@@ -69,6 +74,7 @@ export function HomeView({
   loadError,
   wishlist,
   recentlyViewed,
+  festivalBanner,
   onToggleWishlist,
   onAddToCart,
   onSelectProduct,
@@ -83,6 +89,9 @@ export function HomeView({
   const [query, setQuery] = useState('');
   const [addedId, setAddedId] = useState<string | null>(null);
   const [selectedPrices, setSelectedPrices] = useState<Record<string, number>>({});
+  const [pinInput, setPinInput] = useState('');
+  const [pinResult, setPinResult] = useState<PinCheckResult | null>(null);
+  const [showPinList, setShowPinList] = useState(false);
   const catalogRef = useRef<HTMLElement>(null);
 
   const safeProducts = Array.isArray(products) ? products : [];
@@ -158,6 +167,49 @@ export function HomeView({
 
   return (
     <div className="space-y-20 pb-20">
+      {/* Festival Announcement Banner (#8) */}
+      {festivalBanner?.enabled && (
+        <section className="border-b border-[#e3c27a]/30 bg-[#1a130b] text-[#f5efe6]">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-3.5">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                {festivalBanner.badge && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#e3c27a]">
+                    <Sparkles className="h-3 w-3" />
+                    {festivalBanner.badge}
+                  </span>
+                )}
+                {festivalBanner.couponCode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(festivalBanner.couponCode).catch(() => {});
+                      onNotify(`Copied promo code ${festivalBanner.couponCode}.`);
+                    }}
+                    className="rounded-sm border border-dashed border-[#e3c27a]/60 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#e3c27a] cursor-pointer hover:bg-[#e3c27a]/10"
+                  >
+                    CODE: {festivalBanner.couponCode}
+                  </button>
+                )}
+              </div>
+              <div className="font-display text-base sm:text-lg font-medium leading-snug">
+                {festivalBanner.title}
+              </div>
+              {festivalBanner.subtitle && (
+                <p className="text-xs text-[#f5efe6]/75">{festivalBanner.subtitle}</p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => scrollToCatalog('combo')}
+              className="rounded-sm bg-[#e3c27a] px-4 py-2 text-xs font-semibold text-[#16110b] hover:opacity-90 cursor-pointer whitespace-nowrap"
+            >
+              {festivalBanner.ctaLabel || 'Shop Combos'}
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* 1. Storefront Hero */}
       <section className="border-b border-[var(--line)]">
         <div className="mx-auto max-w-6xl px-5 py-12 md:py-20">
@@ -193,6 +245,89 @@ export function HomeView({
                 </button>
               </div>
               <div className="pt-2 text-xs text-[var(--ink-muted)]">{t.hero.metaLine}</div>
+
+              {/* 48-Hour PIN Code Delivery Checker (#6) */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setPinResult(checkPinDelivery(pinInput));
+                }}
+                className="max-w-md pt-2 space-y-2"
+              >
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <MapPin
+                      className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={pinInput}
+                      onChange={(e) => {
+                        const clean = e.target.value.replace(/\D/g, '').slice(0, 6);
+                        setPinInput(clean);
+                        if (clean.length < 6) setPinResult(null);
+                      }}
+                      placeholder="Check 6-digit PIN for 48-hr delivery"
+                      aria-label="Check PIN code delivery availability"
+                      className="field-input w-full rounded-sm py-2 pl-9 pr-3 text-xs tabular-nums"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="outline-button rounded-sm px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Check
+                  </button>
+                </div>
+                {pinResult && (
+                  <p
+                    role="status"
+                    className={`text-xs flex items-start gap-1.5 ${
+                      pinResult.serviceable
+                        ? 'text-[var(--success)]'
+                        : pinResult.valid
+                        ? 'text-[var(--accent-gold)]'
+                        : 'text-[var(--danger)]'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>{pinResult.etaLabel}:</strong> {pinResult.message}
+                    </span>
+                  </p>
+                )}
+                <div className="text-[11px] text-[var(--ink-muted)] flex flex-wrap items-center gap-2">
+                  <span>48-hr express: 15 km around Bhadreswar ({EXPRESS_48H_PINS.length} PINs)</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowPinList((s) => !s)}
+                    className="text-[var(--accent)] underline underline-offset-2 cursor-pointer"
+                  >
+                    {showPinList ? 'Hide PIN list' : 'View PIN list'}
+                  </button>
+                </div>
+                {showPinList && (
+                  <div className="rounded-sm border border-[var(--line)] bg-[var(--bg-surface)] p-3 text-[11px] text-[var(--ink-secondary)] max-h-44 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
+                    {EXPRESS_48H_PINS.map((entry) => (
+                      <button
+                        key={entry.pin}
+                        type="button"
+                        onClick={() => {
+                          setPinInput(entry.pin);
+                          setPinResult(checkPinDelivery(entry.pin));
+                        }}
+                        className="text-left hover:text-[var(--accent)] cursor-pointer truncate"
+                      >
+                        <span className="font-mono text-[var(--ink-primary)]">{entry.pin}</span>{' '}
+                        — {entry.area}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </form>
             </div>
 
             <div className="lg:col-span-6">
@@ -656,6 +791,13 @@ export function HomeView({
                       <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
                         “{rev.comment}”
                       </p>
+                      {rev.photo && (
+                        <img
+                          src={rev.photo}
+                          alt={`Customer review photo by ${rev.userName}`}
+                          className="mt-2 h-24 w-24 rounded-sm border border-[var(--line)] object-cover"
+                        />
+                      )}
                     </div>
                     <div className="flex items-center justify-between gap-2 border-t border-[var(--line)] pt-3 text-xs">
                       <div className="min-w-0">

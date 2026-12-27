@@ -35,6 +35,7 @@ import {
 } from '../utils/storeLogic';
 import { TRANSLATIONS } from '../utils/i18n';
 import { placeOrder, signInWithGoogleAccount, updateMyProfile } from '../utils/api';
+import { checkPinDelivery } from '../utils/operationsLogic';
 import { ProductArtwork } from './ProductArtwork';
 
 function GoogleGlyph() {
@@ -976,6 +977,14 @@ export function CartDrawer({
                       ? ` (${currentUser.defaultAddress.landmark})`
                       : ''}
                   </div>
+                  {(() => {
+                    const check = checkPinDelivery(currentUser.defaultAddress.pin || '');
+                    return (
+                      <div className={`text-[11px] font-medium ${check.serviceable ? 'text-[var(--success)]' : 'text-[var(--accent-gold)]'}`}>
+                        {check.etaLabel}: {check.message}
+                      </div>
+                    );
+                  })()}
                 </div>
               ) : (
                 <>
@@ -1072,6 +1081,14 @@ export function CartDrawer({
                       />
                     </div>
                   </div>
+                  {delivery.pin.length === 6 && (() => {
+                    const check = checkPinDelivery(delivery.pin);
+                    return (
+                      <p className={`text-[11px] font-medium ${check.serviceable ? 'text-[var(--success)]' : 'text-[var(--accent-gold)]'}`}>
+                        {check.etaLabel}: {check.message}
+                      </p>
+                    );
+                  })()}
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label htmlFor="state" className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">

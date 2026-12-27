@@ -4,6 +4,7 @@ import type {
   CartItem,
   Coupon,
   CustomerNotification,
+  FestivalBanner,
   LanguageCode,
   Order,
   Product,
@@ -13,7 +14,9 @@ import type {
   UserRole,
 } from './types';
 import {
+  DEFAULT_FESTIVAL_BANNER,
   fetchCoupons,
+  fetchFestivalBanner,
   fetchMe,
   fetchMyCustomerNotifications,
   fetchProducts,
@@ -128,6 +131,7 @@ export default function App() {
   const [wishlist, setWishlist] = useState<string[]>(() => readInitialStringArray(WISHLIST_STORAGE_KEY));
   const [recentlyViewed, setRecentlyViewed] = useState<string[]>(() => readInitialStringArray(RECENT_STORAGE_KEY));
   const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const [festivalBanner, setFestivalBanner] = useState<FestivalBanner>(DEFAULT_FESTIVAL_BANNER);
   const [customerNotifications, setCustomerNotifications] = useState<CustomerNotification[]>([]);
   const [toast, setToast] = useState<{ message: string; isError?: boolean } | null>(null);
 
@@ -163,8 +167,9 @@ export default function App() {
       fetchMe(),
       fetchReviews().catch(() => [] as Review[]),
       fetchCoupons().catch(() => [] as Coupon[]),
+      fetchFestivalBanner().catch(() => DEFAULT_FESTIVAL_BANNER),
     ])
-      .then(([list, me, revList, couponList]) => {
+      .then(([list, me, revList, couponList, bannerData]) => {
         if (!active) return;
         setProducts(Array.isArray(list) ? list : []);
         setCurrentUser(me);
@@ -173,6 +178,7 @@ export default function App() {
         }
         setReviews(Array.isArray(revList) ? revList : []);
         setCoupons(Array.isArray(couponList) ? couponList : []);
+        setFestivalBanner(bannerData);
         setLoadError('');
         const route = resolveRouteFromPath(window.location.pathname);
         if (route.lockedRole === 'admin' && me?.role === 'admin') {
@@ -390,6 +396,32 @@ export default function App() {
     setCartOpen(true);
   };
 
+  const handleReorderOrder = (order: Order) => {
+    const productMap = new Map(products.map((p) => [p.id, p]));
+    let addedCount = 0;
+    setCart((prev) => {
+      let next = prev;
+      for (const item of order.items) {
+        const [rawId, priceSuffix] = item.productId.split('::');
+        const prod = productMap.get(rawId);
+        if (!prod) continue;
+        const unitPrice = priceSuffix
+          ? Number(priceSuffix)
+          : item.baseUnitPrice ?? item.unitPrice ?? prod.price;
+        next = upsertCartItem(next, prod.id, item.quantity, unitPrice);
+        addedCount += item.quantity;
+      }
+      return next;
+    });
+    if (addedCount > 0) {
+      setCartInitialStep('bag');
+      setCartOpen(true);
+      showToast(`Reordered ${addedCount} item(s) from ${order.id}.`);
+    } else {
+      showToast('Items from that order are no longer in the catalog.', true);
+    }
+  };
+
   const handleUpdateQty = (productId: string, quantity: number, unitPrice?: number) => {
     setCart((prev) => setCartItemQuantity(prev, productId, quantity, unitPrice));
   };
@@ -524,6 +556,7 @@ export default function App() {
               loadError={loadError}
               wishlist={wishlist}
               recentlyViewed={recentlyViewed}
+              festivalBanner={festivalBanner}
               onToggleWishlist={handleToggleWishlist}
               onAddToCart={handleAddToCart}
               onSelectProduct={handleSelectProduct}
@@ -570,6 +603,7 @@ export default function App() {
               onToggleWishlist={handleToggleWishlist}
               onSelectProduct={handleSelectProduct}
               onAddToCart={handleAddToCart}
+              onReorderOrder={handleReorderOrder}
               onOpenInvoice={setInvoiceOrder}
               onUserUpdated={setCurrentUser}
               onLogout={handleLogout}
@@ -594,6 +628,8 @@ export default function App() {
               user={currentUser}
               products={products}
               coupons={coupons}
+              festivalBanner={festivalBanner}
+              onFestivalBannerChange={setFestivalBanner}
               onCouponsChange={setCoupons}
               onProductsChange={setProducts}
               onOpenInvoice={setInvoiceOrder}

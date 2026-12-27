@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, CheckCircle2, Clock, Heart, Minus, Package, Plus, Star, Trash2, Upload, X } from 'lucide-react';
+import { Bell, Camera, CheckCircle2, Clock, Heart, Minus, Package, Plus, Star, Trash2, Upload, X } from 'lucide-react';
 import type { LanguageCode, Product, Review, UserProfile } from '../types';
 import {
   BULK_SHORTCUTS,
@@ -15,7 +15,7 @@ import {
   MAX_QTY_PER_ITEM,
 } from '../utils/storeLogic';
 import { TRANSLATIONS } from '../utils/i18n';
-import { deleteReview, submitReview, submitStockAlert } from '../utils/api';
+import { compressReviewPhoto, deleteReview, submitReview, submitStockAlert } from '../utils/api';
 import { ProductArtwork } from './ProductArtwork';
 
 interface ProductModalProps {
@@ -60,6 +60,8 @@ export function ProductModal({
   // Review form state
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
+  const [reviewPhoto, setReviewPhoto] = useState('');
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [submittingRev, setSubmittingRev] = useState(false);
 
   // Out-of-stock alert form
@@ -70,6 +72,7 @@ export function ProductModal({
   useEffect(() => {
     setQuantity(1);
     setComment('');
+    setReviewPhoto('');
     setRating(5);
     setAlertSaved(false);
     setAlertContact(currentUser?.phone || currentUser?.email || '');
@@ -117,9 +120,11 @@ export function ProductModal({
         productId: product.id,
         rating,
         comment: comment.trim(),
+        ...(reviewPhoto ? { photo: reviewPhoto } : {}),
       });
       onReviewAdded(review);
       setComment('');
+      setReviewPhoto('');
       setRating(5);
       onNotify('Thank you! Your review is live.');
     } catch (err) {
@@ -482,11 +487,53 @@ export function ProductModal({
               />
               <button
                 type="submit"
-                disabled={submittingRev}
+                disabled={submittingRev || photoBusy}
                 className="gold-button rounded-sm px-5 py-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 {t.reviews.submitReview}
               </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-[var(--line)] px-3 py-1.5 text-[11px] font-medium text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--ink-primary)]">
+                <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{photoBusy ? 'Compressing…' : reviewPhoto ? 'Change Photo' : 'Attach Photo (optional)'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    setPhotoBusy(true);
+                    try {
+                      const compressed = await compressReviewPhoto(file);
+                      setReviewPhoto(compressed);
+                    } catch (err) {
+                      onNotify(err instanceof Error ? err.message : 'Could not attach photo.', true);
+                    } finally {
+                      setPhotoBusy(false);
+                      e.target.value = '';
+                    }
+                  }}
+                />
+              </label>
+              {reviewPhoto && (
+                <div className="relative inline-flex items-center">
+                  <img
+                    src={reviewPhoto}
+                    alt="Selected review photo preview"
+                    className="h-12 w-12 rounded-sm border border-[var(--line)] object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setReviewPhoto('')}
+                    aria-label="Remove review photo"
+                    className="ml-1.5 rounded-sm p-1 text-[var(--ink-muted)] hover:text-[var(--danger)] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
           </form>
 
@@ -520,6 +567,13 @@ export function ProductModal({
                         </span>
                       </div>
                       <p className="text-sm text-[var(--ink-secondary)]">{rev.comment}</p>
+                      {rev.photo && (
+                        <img
+                          src={rev.photo}
+                          alt={`Photo attached by ${rev.userName}`}
+                          className="mt-2 h-28 w-28 rounded-sm border border-[var(--line)] object-cover"
+                        />
+                      )}
                     </div>
                     {canDelete && (
                       <button

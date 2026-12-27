@@ -1,14 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildAttendanceCsv,
+  buildCreditLedgerCsv,
   buildDeliveryCsv,
   buildManufacturingCsv,
   buildOrdersCsv,
+  checkPinDelivery,
+  computeAttendanceSummary,
+  computeAttendanceWage,
+  computeCreditSummary,
   computeOperationsSummary,
   computePaymentModeTotals,
+  EXPRESS_48H_PINS,
   formatDurationMinutes,
+  groupOrdersByArea,
 } from './operationsLogic';
-import type { DeliveryLog, ManufacturingLog, Order } from '../types';
+import type {
+  AttendanceRecord,
+  CreditLedgerEntry,
+  DeliveryLog,
+  ManufacturingLog,
+  Order,
+} from '../types';
 
 const sampleOrder: Order = {
   id: 'BND-1001',
@@ -132,4 +146,116 @@ test('CSV export builders include headers and neutralize formula injection', () 
   const ordCsv = buildOrdersCsv([sampleOrder]);
   assert.match(ordCsv, /Order ID,Created At,Customer/);
   assert.match(ordCsv, /BND-1001/);
+});
+
+test('checkPinDelivery allows 48h express ONLY for the 18 saved Bhadreswar 15 km PIN codes', () => {
+  assert.equal(EXPRESS_48H_PINS.length, 18);
+  for (const entry of EXPRESS_48H_PINS) {
+    const res = checkPinDelivery(entry.pin);
+    assert.equal(res.valid, true);
+    assert.equal(res.serviceable, true);
+    assert.equal(res.tier, 'express_48h');
+    assert.equal(res.area, entry.area);
+    assert.equal(res.codAvailable, true);
+  }
+
+  for (const pin of ['700001', '734001', '400001']) {
+    const outside = checkPinDelivery(pin);
+    assert.equal(outside.valid, true);
+    assert.equal(outside.serviceable, false);
+    assert.equal(outside.tier, 'outside_48h');
+  }
+
+  const bad = checkPinDelivery('0123');
+  assert.equal(bad.valid, false);
+  assert.equal(bad.tier, 'invalid');
+});
+
+test('groupOrdersByArea groups orders by city and PIN and counts pending routes first', () => {
+  const o2: Order = {
+    ...sampleOrder,
+    id: 'BND-1002',
+    status: 'New',
+    total: 250,
+    delivery: { ...sampleOrder.delivery, city: 'Kolkata', pin: '700001' },
+  };
+  const o3: Order = {
+    ...sampleOrder,
+    id: 'BND-1003',
+    status: 'Packed',
+    total: 150,
+    delivery: { ...sampleOrder.delivery, city: 'kolkata', pin: '700001' },
+  };
+  const groups = groupOrdersByArea([sampleOrder, o2, o3]);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].pin, '700001');
+  assert.equal(groups[0].orderCount, 2);
+  assert.equal(groups[0].pendingCount, 2);
+  assert.equal(groups[0].totalValue, 400);
+  assert.equal(groups[1].pin, '712124');
+  assert.equal(groups[1].pendingCount, 0);
+});
+
+test('computeCreditSummary and CSV export track udhar balances and overdue entries', () => {
+  const base: CreditLedgerEntry = {
+    id: 'UDH-1',
+    shopName: 'Maa Tara Stores',
+    ownerName: 'Ramesh',
+    phone: '9876543210',
+    totalAmount: 1000,
+    paidAmount: 400,
+    balance: 600,
+    dueDate: '2026-12-20',
+    status: 'Partial',
+    notes: '',
+    loggedByUid: 'u1',
+    loggedByName: 'Admin',
+    createdAt: '2026-12-10T00:00:00.000Z',
+    updatedAt: '2026-12-12T00:00:00.000Z',
+  };
+  const settled: CreditLedgerEntry = {
+    ...base,
+    id: 'UDH-2',
+    totalAmount: 500,
+    paidAmount: 500,
+    balance: 0,
+    dueDate: '2026-12-18',
+    status: 'Settled',
+  };
+  const summary = computeCreditSummary([base, settled], '2026-12-27');
+  assert.equal(summary.totalBilled, 1500);
+  assert.equal(summary.totalPaid, 900);
+  assert.equal(summary.pendingBalance, 600);
+  assert.equal(summary.partialCount, 1);
+  assert.equal(summary.settledCount, 1);
+  assert.equal(summary.overdueCount, 1);
+  assert.match(buildCreditLedgerCsv([base]), /Maa Tara Stores/);
+});
+
+test('attendance wage calculation and summary handle present, half-day, and absent', () => {
+  assert.equal(computeAttendanceWage('Present', 500), 500);
+  assert.equal(computeAttendanceWage('Half-day', 500), 250);
+  assert.equal(computeAttendanceWage('Absent', 500), 0);
+
+  const rec = (id: string, status: AttendanceRecord['status']): AttendanceRecord => ({
+    id,
+    date: '2026-12-27',
+    staffName: 'Worker',
+    staffEmail: 'w@example.com',
+    role: 'manufacturer',
+    status,
+    dailyWage: 400,
+    payableAmount: computeAttendanceWage(status, 400),
+    notes: '',
+    loggedByUid: 'u1',
+    loggedByName: 'Manager',
+    createdAt: '2026-12-27T08:00:00.000Z',
+    updatedAt: '2026-12-27T08:00:00.000Z',
+  });
+  const sum = computeAttendanceSummary([rec('A1', 'Present'), rec('A2', 'Half-day'), rec('A3', 'Absent')]);
+  assert.equal(sum.presentCount, 1);
+  assert.equal(sum.halfDayCount, 1);
+  assert.equal(sum.absentCount, 1);
+  assert.equal(sum.totalPayable, 600);
+  assert.match(buildAttendanceCsv([rec('A1', 'Present')]), /Staff Name,Email,Role/);
 });

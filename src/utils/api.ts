@@ -37,12 +37,18 @@ import type {
   AdminSettings,
   AdminSummary,
   AdminUserRow,
+  AttendanceRecord,
+  AttendanceRole,
+  AttendanceStatus,
   AuthBootstrapStatus,
   Coupon,
+  CreditLedgerEntry,
+  CreditStatus,
   CustomerNotification,
   DeliveryDetails,
   DeliveryLog,
   DeliveryPaymentMode,
+  FestivalBanner,
   ManagerReport,
   ManufacturingLog,
   ManufacturingUnit,
@@ -104,6 +110,9 @@ const COL_STOCK_ALERTS = 'stock_alerts';
 const COL_MANUFACTURING_LOGS = 'manufacturing_logs';
 const COL_DELIVERY_LOGS = 'delivery_logs';
 const COL_MANAGER_REPORTS = 'manager_reports';
+const COL_CREDIT_LEDGER = 'credit_ledger';
+const COL_STAFF_ATTENDANCE = 'staff_attendance';
+const COL_STORE_CONFIG = 'store_config';
 
 function emailToKey(email: string): string {
   return email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
@@ -245,6 +254,7 @@ function mapReviewDoc(id: string, data: Record<string, unknown>): Review {
     userName: String(data.userName || 'Shopper'),
     rating: Number(data.rating ?? 5),
     comment: String(data.comment || ''),
+    ...(typeof data.photo === 'string' && data.photo ? { photo: data.photo } : {}),
     verifiedBuyer: Boolean(data.verifiedBuyer),
     createdAt: toIsoString(data.createdAt),
   };
@@ -1879,15 +1889,59 @@ export async function fetchReviews(productId?: string): Promise<Review[]> {
   }
 }
 
+export async function compressReviewPhoto(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose a PNG, JPG, or WebP photo.');
+  }
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read photo file.'));
+    reader.readAsDataURL(file);
+  });
+  return new Promise<string>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 720;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Image compression unavailable.'));
+        return;
+      }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      let out = canvas.toDataURL('image/jpeg', 0.72);
+      if (out.length > 260000) {
+        out = canvas.toDataURL('image/jpeg', 0.5);
+      }
+      if (out.length > 290000) {
+        reject(new Error('Photo is too large even after compression. Choose a smaller image.'));
+        return;
+      }
+      resolve(out);
+    };
+    img.onerror = () => reject(new Error('Could not decode photo file.'));
+    img.src = rawDataUrl;
+  });
+}
+
 export async function submitReview(input: {
   productId: string;
   rating: number;
   comment: string;
+  photo?: string;
 }): Promise<Review> {
   const user = await requireProfile();
   const rating = Math.min(5, Math.max(1, Math.round(Number(input.rating) || 5)));
   const comment = input.comment.trim().slice(0, 1000);
   if (comment.length < 2) throw new Error('Please write a short review comment.');
+  const cleanPhoto =
+    typeof input.photo === 'string' && input.photo.startsWith('data:image/') && input.photo.length <= 295000
+      ? input.photo
+      : undefined;
   const products = await fetchProducts();
   const product = products.find((p) => p.id === input.productId);
   const myOrders = await fetchMyOrders().catch(() => [] as Order[]);
@@ -1906,6 +1960,7 @@ export async function submitReview(input: {
     createdAt: serverTimestamp(),
   };
   if (product?.name) payload.productName = product.name.slice(0, 120);
+  if (cleanPhoto) payload.photo = cleanPhoto;
   try {
     await setDoc(doc(db, COL_REVIEWS, id), payload);
     return {
@@ -1916,6 +1971,7 @@ export async function submitReview(input: {
       userName: user.name,
       rating,
       comment,
+      ...(cleanPhoto ? { photo: cleanPhoto } : {}),
       verifiedBuyer,
       createdAt: new Date().toISOString(),
     };
@@ -2496,5 +2552,285 @@ export async function deleteManagerReport(reportId: string): Promise<void> {
     await deleteDoc(doc(db, COL_MANAGER_REPORTS, reportId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${COL_MANAGER_REPORTS}/${reportId}`);
+  }
+}
+
+// ---------- Dukan Credit / Udhar Ledger (#1) ----------
+
+function mapCreditEntryDoc(id: string, data: Record<string, unknown>): CreditLedgerEntry {
+  return {
+    id,
+    shopName: String(data.shopName || ''),
+    ownerName: String(data.ownerName || ''),
+    phone: String(data.phone || ''),
+    ...(typeof data.orderId === 'string' && data.orderId ? { orderId: data.orderId } : {}),
+    totalAmount: Number(data.totalAmount ?? 0),
+    paidAmount: Number(data.paidAmount ?? 0),
+    balance: Number(data.balance ?? 0),
+    ...(typeof data.dueDate === 'string' && data.dueDate ? { dueDate: data.dueDate } : {}),
+    status: (data.status as CreditStatus) || 'Pending',
+    notes: String(data.notes || ''),
+    loggedByUid: String(data.loggedByUid || ''),
+    loggedByName: String(data.loggedByName || ''),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+export async function fetchCreditLedger(): Promise<CreditLedgerEntry[]> {
+  await requireRole('staff', 'admin');
+  try {
+    const snap = await getDocs(
+      query(collection(db, COL_CREDIT_LEDGER), orderBy('createdAt', 'desc'), limit(200))
+    );
+    return snap.docs.map((d) => mapCreditEntryDoc(d.id, d.data() as Record<string, unknown>));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, COL_CREDIT_LEDGER);
+  }
+}
+
+export async function addCreditEntry(input: {
+  shopName: string;
+  ownerName: string;
+  phone: string;
+  orderId?: string;
+  totalAmount: number;
+  paidAmount: number;
+  dueDate?: string;
+  notes?: string;
+}): Promise<CreditLedgerEntry> {
+  const actor = await requireRole('staff', 'admin');
+  const shopName = input.shopName.trim().slice(0, 120);
+  const ownerName = (input.ownerName.trim() || shopName).slice(0, 100);
+  if (!shopName) throw new Error('Enter shop / dukan name.');
+  const totalAmount = Math.max(0, Math.round((Number(input.totalAmount) || 0) * 100) / 100);
+  if (totalAmount <= 0) throw new Error('Credit bill amount must be greater than ₹0.');
+  const paidAmount = Math.min(totalAmount, Math.max(0, Math.round((Number(input.paidAmount) || 0) * 100) / 100));
+  const balance = Math.max(0, Math.round((totalAmount - paidAmount) * 100) / 100);
+  const status: CreditStatus = balance <= 0 ? 'Settled' : paidAmount > 0 ? 'Partial' : 'Pending';
+  const dueDate = input.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(input.dueDate) ? input.dueDate : '';
+  const id = `UDH-${randomHex(4)}`;
+  const payload: Record<string, unknown> = {
+    id,
+    shopName,
+    ownerName,
+    phone: input.phone.trim().slice(0, 20),
+    totalAmount,
+    paidAmount,
+    balance,
+    status,
+    notes: (input.notes || '').trim().slice(0, 400),
+    loggedByUid: actor.id,
+    loggedByName: actor.name.slice(0, 100),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (input.orderId?.trim()) payload.orderId = input.orderId.trim().slice(0, 64);
+  if (dueDate) payload.dueDate = dueDate;
+  try {
+    await setDoc(doc(db, COL_CREDIT_LEDGER, id), payload);
+    const now = new Date().toISOString();
+    return {
+      id,
+      shopName,
+      ownerName,
+      phone: String(payload.phone),
+      ...(payload.orderId ? { orderId: String(payload.orderId) } : {}),
+      totalAmount,
+      paidAmount,
+      balance,
+      ...(dueDate ? { dueDate } : {}),
+      status,
+      notes: String(payload.notes),
+      loggedByUid: actor.id,
+      loggedByName: actor.name,
+      createdAt: now,
+      updatedAt: now,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `${COL_CREDIT_LEDGER}/${id}`);
+  }
+}
+
+export async function recordCreditPayment(
+  entryId: string,
+  addPayment: number
+): Promise<CreditLedgerEntry> {
+  await requireRole('staff', 'admin');
+  const amount = Math.round((Number(addPayment) || 0) * 100) / 100;
+  if (amount <= 0) throw new Error('Payment amount must be greater than ₹0.');
+  const ref = doc(db, COL_CREDIT_LEDGER, entryId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) throw new Error('Ledger entry not found.');
+  const prev = mapCreditEntryDoc(snap.id, snap.data() as Record<string, unknown>);
+  const nextPaid = Math.min(prev.totalAmount, Math.round((prev.paidAmount + amount) * 100) / 100);
+  const nextBalance = Math.max(0, Math.round((prev.totalAmount - nextPaid) * 100) / 100);
+  const nextStatus: CreditStatus = nextBalance <= 0 ? 'Settled' : nextPaid > 0 ? 'Partial' : 'Pending';
+  try {
+    await updateDoc(ref, {
+      paidAmount: nextPaid,
+      balance: nextBalance,
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ...prev,
+      paidAmount: nextPaid,
+      balance: nextBalance,
+      status: nextStatus,
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${COL_CREDIT_LEDGER}/${entryId}`);
+  }
+}
+
+export async function deleteCreditEntry(entryId: string): Promise<void> {
+  await requireRole('admin');
+  try {
+    await deleteDoc(doc(db, COL_CREDIT_LEDGER, entryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${COL_CREDIT_LEDGER}/${entryId}`);
+  }
+}
+
+// ---------- Staff Attendance & Daily Wages (#4) ----------
+
+function mapAttendanceDoc(id: string, data: Record<string, unknown>): AttendanceRecord {
+  return {
+    id,
+    date: String(data.date || ''),
+    staffName: String(data.staffName || ''),
+    staffEmail: String(data.staffEmail || ''),
+    role: (data.role as AttendanceRole) || 'other',
+    status: (data.status as AttendanceStatus) || 'Present',
+    dailyWage: Number(data.dailyWage ?? 0),
+    payableAmount: Number(data.payableAmount ?? 0),
+    notes: String(data.notes || ''),
+    loggedByUid: String(data.loggedByUid || ''),
+    loggedByName: String(data.loggedByName || ''),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+export async function fetchAttendanceRecords(): Promise<AttendanceRecord[]> {
+  await requireRole('staff', 'admin');
+  try {
+    const snap = await getDocs(
+      query(collection(db, COL_STAFF_ATTENDANCE), orderBy('createdAt', 'desc'), limit(250))
+    );
+    return snap.docs.map((d) => mapAttendanceDoc(d.id, d.data() as Record<string, unknown>));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, COL_STAFF_ATTENDANCE);
+  }
+}
+
+export async function addAttendanceRecord(input: {
+  date: string;
+  staffName: string;
+  staffEmail?: string;
+  role: AttendanceRole;
+  status: AttendanceStatus;
+  dailyWage: number;
+  notes?: string;
+}): Promise<AttendanceRecord> {
+  const actor = await requireRole('staff', 'admin');
+  const staffName = input.staffName.trim().slice(0, 100);
+  if (!staffName) throw new Error('Enter staff member name.');
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(input.date)
+    ? input.date
+    : new Date().toISOString().slice(0, 10);
+  const dailyWage = Math.max(0, Math.min(100000, Math.round((Number(input.dailyWage) || 0) * 100) / 100));
+  const payableAmount =
+    input.status === 'Present'
+      ? dailyWage
+      : input.status === 'Half-day'
+      ? Math.round(dailyWage * 0.5 * 100) / 100
+      : 0;
+  const id = `ATT-${randomHex(4)}`;
+  const payload = {
+    id,
+    date,
+    staffName,
+    staffEmail: (input.staffEmail || '').trim().slice(0, 160),
+    role: input.role,
+    status: input.status,
+    dailyWage,
+    payableAmount,
+    notes: (input.notes || '').trim().slice(0, 300),
+    loggedByUid: actor.id,
+    loggedByName: actor.name.slice(0, 100),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, COL_STAFF_ATTENDANCE, id), payload);
+    const now = new Date().toISOString();
+    return {
+      ...payload,
+      createdAt: now,
+      updatedAt: now,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `${COL_STAFF_ATTENDANCE}/${id}`);
+  }
+}
+
+export async function deleteAttendanceRecord(attId: string): Promise<void> {
+  await requireRole('staff', 'admin');
+  try {
+    await deleteDoc(doc(db, COL_STAFF_ATTENDANCE, attId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${COL_STAFF_ATTENDANCE}/${attId}`);
+  }
+}
+
+// ---------- Storefront Festival Banner (#8) ----------
+
+export const DEFAULT_FESTIVAL_BANNER: FestivalBanner = {
+  enabled: false,
+  badge: 'Festival Offer',
+  title: 'Puja & Festival Combo Packs Now Live',
+  subtitle: 'Save more on sacred incense, dhuno, and gift bundles with 48-hour delivery.',
+  couponCode: 'PUJA15',
+  ctaLabel: 'Shop Combos',
+};
+
+export async function fetchFestivalBanner(): Promise<FestivalBanner> {
+  try {
+    const snap = await getDoc(doc(db, COL_STORE_CONFIG, 'banner'));
+    if (!snap.exists()) return { ...DEFAULT_FESTIVAL_BANNER };
+    const d = snap.data() as Record<string, unknown>;
+    return {
+      enabled: Boolean(d.enabled),
+      badge: String(d.badge || 'Festival Offer').slice(0, 40),
+      title: String(d.title || DEFAULT_FESTIVAL_BANNER.title).slice(0, 120),
+      subtitle: String(d.subtitle || '').slice(0, 240),
+      couponCode: String(d.couponCode || '').toUpperCase().slice(0, 24),
+      ctaLabel: String(d.ctaLabel || 'Shop Combos').slice(0, 40),
+      updatedAt: toIsoString(d.updatedAt),
+    };
+  } catch {
+    return { ...DEFAULT_FESTIVAL_BANNER };
+  }
+}
+
+export async function saveFestivalBanner(banner: FestivalBanner): Promise<FestivalBanner> {
+  await requireRole('admin');
+  const payload = {
+    enabled: Boolean(banner.enabled),
+    badge: banner.badge.trim().slice(0, 40),
+    title: banner.title.trim().slice(0, 120),
+    subtitle: banner.subtitle.trim().slice(0, 240),
+    couponCode: banner.couponCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24),
+    ctaLabel: (banner.ctaLabel.trim() || 'Shop Combos').slice(0, 40),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, COL_STORE_CONFIG, 'banner'), payload);
+    return { ...payload, updatedAt: new Date().toISOString() };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${COL_STORE_CONFIG}/banner`);
   }
 }

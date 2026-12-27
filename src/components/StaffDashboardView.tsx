@@ -4,6 +4,7 @@ import {
   BarChart3,
   Bell,
   Box,
+  CalendarCheck,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -23,9 +24,12 @@ import {
   Truck,
   User as UserIcon,
   Users,
+  Wallet,
 } from 'lucide-react';
 import type {
   AdminUserRow,
+  AttendanceRecord,
+  CreditLedgerEntry,
   DeliveryLog,
   ManagerReport,
   ManufacturingLog,
@@ -42,6 +46,8 @@ import type {
 import { ORDER_STATUS_OPTIONS, PAYMENT_STATUS_OPTIONS } from '../data/seedCatalog';
 import {
   deleteStockAlert,
+  fetchAttendanceRecords,
+  fetchCreditLedger,
   fetchDeliveryLogs,
   fetchManagerReports,
   fetchManufacturingLogs,
@@ -61,6 +67,7 @@ import {
   downloadCsvFile,
   formatDurationMinutes,
   getTodayIsoDate,
+  groupOrdersByArea,
 } from '../utils/operationsLogic';
 import {
   buildGoogleMapsUrl,
@@ -79,6 +86,7 @@ import {
   ManagerHubPanel,
   ManufacturerPanel,
 } from './StaffOperationsPanels';
+import { AttendancePanel, CreditLedgerPanel } from './OperationsAddonPanels';
 
 interface StaffDashboardViewProps {
   user: UserProfile;
@@ -93,6 +101,8 @@ type StaffTab =
   | 'manufacturing'
   | 'delivery_log'
   | 'orders'
+  | 'credit_ledger'
+  | 'attendance'
   | 'reports'
   | 'sales'
   | 'inventory'
@@ -149,11 +159,14 @@ export function StaffDashboardView({
   const [manufacturingLogs, setManufacturingLogs] = useState<ManufacturingLog[]>([]);
   const [deliveryLogs, setDeliveryLogs] = useState<DeliveryLog[]>([]);
   const [managerReports, setManagerReports] = useState<ManagerReport[]>([]);
+  const [creditEntries, setCreditEntries] = useState<CreditLedgerEntry[]>([]);
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   // Filters
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
+  const [orderViewMode, setOrderViewMode] = useState<'list' | 'area'>('list');
   const [query, setQuery] = useState('');
   const [invQuery, setInvQuery] = useState('');
   const [invCategory, setInvCategory] = useState<'all' | ProductCategory>('all');
@@ -196,6 +209,8 @@ export function StaffDashboardView({
         mfgData,
         delData,
         repData,
+        creditData,
+        attData,
       ] = await Promise.all([
         fetchStaffSummary(),
         fetchStaffOrders(),
@@ -205,6 +220,8 @@ export function StaffDashboardView({
         fetchManufacturingLogs().catch(() => [] as ManufacturingLog[]),
         fetchDeliveryLogs().catch(() => [] as DeliveryLog[]),
         fetchManagerReports().catch(() => [] as ManagerReport[]),
+        fetchCreditLedger().catch(() => [] as CreditLedgerEntry[]),
+        fetchAttendanceRecords().catch(() => [] as AttendanceRecord[]),
       ]);
       setSummary(sumData);
       setOrders(orderData);
@@ -215,6 +232,8 @@ export function StaffDashboardView({
       setManufacturingLogs(mfgData);
       setDeliveryLogs(delData);
       setManagerReports(repData);
+      setCreditEntries(creditData);
+      setAttendanceRecords(attData);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not refresh staff panel.', true);
     } finally {
@@ -455,6 +474,18 @@ export function StaffDashboardView({
           </div>
           <button
             type="button"
+            onClick={() => setOrderViewMode((m) => (m === 'list' ? 'area' : 'list'))}
+            className={`inline-flex items-center gap-1.5 rounded-sm px-3 py-2 text-xs font-medium cursor-pointer border ${
+              orderViewMode === 'area'
+                ? 'border-[#e6cb91] bg-[#e6cb91]/15 text-[#e6cb91]'
+                : 'border-[#d9b875]/25 text-[#d8c7c4] hover:border-[#d9b875]/55'
+            }`}
+          >
+            <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{orderViewMode === 'area' ? 'Grouped by Area / PIN' : 'Group by Area / PIN'}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => {
               downloadCsvFile(`bandanas-orders-${today}.csv`, buildOrdersCsv(filteredOrders));
               onNotify(`Exported ${filteredOrders.length} order(s) to CSV.`);
@@ -477,6 +508,46 @@ export function StaffDashboardView({
           <p className="text-sm text-[#c4b2b5]">
             New customer orders placed on the storefront will land right here automatically.
           </p>
+        </div>
+      ) : orderViewMode === 'area' ? (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {groupOrdersByArea(filteredOrders).map((grp) => (
+            <div key={grp.key} className="surface-card rounded-sm p-4 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1.5 text-sm font-semibold text-[#fff7ec]">
+                    <MapPin className="h-3.5 w-3.5 text-[#e6cb91]" />
+                    {grp.city}
+                  </div>
+                  <div className="text-[11px] font-mono text-[#e6cb91]">PIN {grp.pin}</div>
+                </div>
+                <div className="text-right tabular-nums">
+                  <div className="text-sm font-semibold text-[#fff7ec]">
+                    {formatINR(grp.totalValue)}
+                  </div>
+                  <div className="text-[10px] text-[#b8a3a7]">{grp.totalItems} items</div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#d9b875]/15 pt-2 text-[11px]">
+                <span className="text-[#d8c7c4]">
+                  {grp.orderCount} order(s) ·{' '}
+                  <span className={grp.pendingCount > 0 ? 'text-[#e6cb91] font-medium' : 'text-[#7ed9a6]'}>
+                    {grp.pendingCount} pending
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery(grp.pin === '------' ? grp.city : grp.pin);
+                    setOrderViewMode('list');
+                  }}
+                  className="text-[#e6cb91] hover:underline cursor-pointer"
+                >
+                  Open route →
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       ) : (
         <div className="space-y-4">
@@ -927,6 +998,8 @@ export function StaffDashboardView({
     manufacturing: 'Production Logs',
     delivery_log: 'Delivery Runs & Cash',
     orders: 'Online Orders Queue',
+    credit_ledger: 'Dukan Credit / Udhar Ledger',
+    attendance: 'Attendance & Daily Wages',
     reports: 'Reports Sent to Admin',
     sales: 'Sales & Best Sellers',
     inventory: 'Inventory & Stock',
@@ -1000,6 +1073,23 @@ export function StaffDashboardView({
     {
       title: 'Reports & Insights',
       items: [
+        {
+          id: 'credit_ledger',
+          label: 'Credit / Udhar Ledger',
+          icon: Wallet,
+          count: creditEntries.filter((e) => e.balance > 0).length,
+          highlight: creditEntries.some((e) => e.balance > 0),
+          active: tab === 'credit_ledger',
+          onClick: () => setTab('credit_ledger'),
+        },
+        {
+          id: 'attendance',
+          label: 'Attendance & Wages',
+          icon: CalendarCheck,
+          count: attendanceRecords.length,
+          active: tab === 'attendance',
+          onClick: () => setTab('attendance'),
+        },
         {
           id: 'reports',
           label: 'Manager Reports',
@@ -1268,6 +1358,28 @@ export function StaffDashboardView({
       )}
 
       {tab === 'orders' && renderOrdersQueue()}
+
+      {tab === 'credit_ledger' && (
+        <CreditLedgerPanel
+          entries={creditEntries}
+          isAdmin={user.role === 'admin'}
+          onAdded={(entry) => setCreditEntries((prev) => [entry, ...prev])}
+          onUpdated={(entry) =>
+            setCreditEntries((prev) => prev.map((e) => (e.id === entry.id ? entry : e)))
+          }
+          onDeleted={(entryId) => setCreditEntries((prev) => prev.filter((e) => e.id !== entryId))}
+          onNotify={onNotify}
+        />
+      )}
+
+      {tab === 'attendance' && (
+        <AttendancePanel
+          records={attendanceRecords}
+          onAdded={(rec) => setAttendanceRecords((prev) => [rec, ...prev])}
+          onDeleted={(attId) => setAttendanceRecords((prev) => prev.filter((r) => r.id !== attId))}
+          onNotify={onNotify}
+        />
+      )}
 
       {tab === 'reports' && (
         <div className="space-y-4">

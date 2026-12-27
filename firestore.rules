@@ -291,7 +291,7 @@ service cloud.firestore {
 
     function isValidReview(data, reviewId) {
       return data.keys().hasAll(['id', 'productId', 'userId', 'userName', 'rating', 'comment', 'verifiedBuyer', 'createdAt'])
-        && data.keys().hasOnly(['id', 'productId', 'productName', 'userId', 'userName', 'rating', 'comment', 'verifiedBuyer', 'createdAt'])
+        && data.keys().hasOnly(['id', 'productId', 'productName', 'userId', 'userName', 'rating', 'comment', 'photo', 'verifiedBuyer', 'createdAt'])
         && data.id == reviewId
         && isValidId(data.productId)
         && isOptionalString(data, 'productName', 120)
@@ -299,8 +299,59 @@ service cloud.firestore {
         && isValidString(data.userName, 1, 100)
         && data.rating is number && data.rating >= 1 && data.rating <= 5
         && isValidString(data.comment, 2, 1000)
+        && isOptionalString(data, 'photo', 300000)
         && data.verifiedBuyer is bool
         && isValidTimestamp(data.createdAt);
+    }
+
+    function isValidCreditEntry(data, entryId) {
+      return data.keys().hasAll(['id', 'shopName', 'ownerName', 'phone', 'totalAmount', 'paidAmount', 'balance', 'status', 'notes', 'loggedByUid', 'loggedByName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'shopName', 'ownerName', 'phone', 'orderId', 'totalAmount', 'paidAmount', 'balance', 'dueDate', 'status', 'notes', 'loggedByUid', 'loggedByName', 'createdAt', 'updatedAt'])
+        && data.id == entryId
+        && isValidString(data.shopName, 1, 120)
+        && isValidString(data.ownerName, 1, 100)
+        && data.phone is string && data.phone.size() <= 20
+        && isOptionalString(data, 'orderId', 64)
+        && data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 100000000
+        && data.paidAmount is number && data.paidAmount >= 0 && data.paidAmount <= data.totalAmount
+        && data.balance is number && data.balance >= 0 && data.balance <= data.totalAmount
+        && (!('dueDate' in data) || (data.dueDate is string && (data.dueDate == '' || data.dueDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
+        && data.status in ['Pending', 'Partial', 'Settled']
+        && data.notes is string && data.notes.size() <= 400
+        && isValidId(data.loggedByUid)
+        && isValidString(data.loggedByName, 1, 100)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAttendanceRecord(data, attId) {
+      return data.keys().hasAll(['id', 'date', 'staffName', 'staffEmail', 'role', 'status', 'dailyWage', 'payableAmount', 'notes', 'loggedByUid', 'loggedByName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'date', 'staffName', 'staffEmail', 'role', 'status', 'dailyWage', 'payableAmount', 'notes', 'loggedByUid', 'loggedByName', 'createdAt', 'updatedAt'])
+        && data.id == attId
+        && data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isValidString(data.staffName, 1, 100)
+        && data.staffEmail is string && data.staffEmail.size() <= 160
+        && data.role in ['manufacturer', 'delivery', 'manager', 'other']
+        && data.status in ['Present', 'Half-day', 'Absent']
+        && data.dailyWage is number && data.dailyWage >= 0 && data.dailyWage <= 100000
+        && data.payableAmount is number && data.payableAmount >= 0 && data.payableAmount <= data.dailyWage
+        && data.notes is string && data.notes.size() <= 300
+        && isValidId(data.loggedByUid)
+        && isValidString(data.loggedByName, 1, 100)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFestivalBanner(data) {
+      return data.keys().hasAll(['enabled', 'badge', 'title', 'subtitle', 'couponCode', 'ctaLabel', 'updatedAt'])
+        && data.keys().hasOnly(['enabled', 'badge', 'title', 'subtitle', 'couponCode', 'ctaLabel', 'updatedAt'])
+        && data.enabled is bool
+        && data.badge is string && data.badge.size() <= 40
+        && data.title is string && data.title.size() <= 120
+        && data.subtitle is string && data.subtitle.size() <= 240
+        && data.couponCode is string && data.couponCode.size() <= 24
+        && data.ctaLabel is string && data.ctaLabel.size() <= 40
+        && isValidTimestamp(data.updatedAt);
     }
 
     function isValidNotification(data, notifId) {
@@ -472,6 +523,58 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Dukan Credit / Udhar Ledger (#1)
+    // -------------------------------------------------------------------------
+    match /credit_ledger/{entryId} {
+      allow get, list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(entryId)
+        && isValidCreditEntry(incoming(), entryId)
+        && incoming().loggedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isStaff()
+        && isValidId(entryId)
+        && isValidCreditEntry(incoming(), entryId)
+        && incoming().id == existing().id
+        && incoming().loggedByUid == existing().loggedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Staff Attendance & Daily Wages (#4)
+    // -------------------------------------------------------------------------
+    match /staff_attendance/{attId} {
+      allow get, list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(attId)
+        && isValidAttendanceRecord(incoming(), attId)
+        && incoming().loggedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(attId)
+        && isValidAttendanceRecord(incoming(), attId)
+        && incoming().id == existing().id
+        && incoming().loggedByUid == existing().loggedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (isStaff() && existing().loggedByUid == request.auth.uid));
+      allow delete: if isValidId(attId) && (isAdmin() || (isStaff() && existing().loggedByUid == request.auth.uid));
+    }
+
+    // -------------------------------------------------------------------------
+    // Storefront Festival Banner & Config (#8)
+    // -------------------------------------------------------------------------
+    match /store_config/{configId} {
+      allow get: if configId == 'banner';
+      allow list: if false;
+      allow create, update: if isAdmin() && configId == 'banner' && isValidFestivalBanner(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && configId == 'banner';
     }
 
     // -------------------------------------------------------------------------
