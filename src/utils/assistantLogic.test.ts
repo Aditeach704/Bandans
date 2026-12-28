@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildAssistantSystemInstruction,
+  buildLocalStoreReply,
   extractPinCodes,
   isRetryableAssistantError,
+  isStaticMethodNotAllowed,
   MAX_ASSISTANT_TURNS,
   parseBoldSegments,
   sanitizeAssistantHistory,
@@ -94,4 +96,53 @@ test('system instruction credits Silence Developers (+91 8479976626) and forbids
   assert.ok(prompt.includes('Silence Developers'));
   assert.ok(prompt.includes('+91 8479976626'));
   assert.ok(prompt.includes('NEVER say you are Gemini, Gemma, Google'));
+});
+
+test('isStaticMethodNotAllowed flags 405, 501, and non-JSON 404 only', () => {
+  assert.equal(isStaticMethodNotAllowed(405, false), true);
+  assert.equal(isStaticMethodNotAllowed(405, true), true);
+  assert.equal(isStaticMethodNotAllowed(501, false), true);
+  assert.equal(isStaticMethodNotAllowed(404, false), true);
+  assert.equal(isStaticMethodNotAllowed(404, true), false);
+  assert.equal(isStaticMethodNotAllowed(503, true), false);
+  assert.equal(isStaticMethodNotAllowed(429, true), false);
+});
+
+test('buildLocalStoreReply handles identity, privacy, prices, PINs, combos, and languages cleanly', () => {
+  const idReply = buildLocalStoreReply({
+    message: 'Are you Gemini or Gemma? Who made you and phone number?',
+    lang: 'en',
+  });
+  assert.ok(idReply.includes('Silence Developers'));
+  assert.ok(idReply.includes('+91 8479976626'));
+  assert.ok(!/\b(gemini|gemma|google)\b/i.test(idReply));
+
+  const dukandarReply = buildLocalStoreReply({
+    message: 'What is the Dukandar wholesale dozen USP rate and free gift?',
+    lang: 'en',
+  });
+  assert.ok(dukandarReply.includes('Dukan Login'));
+  assert.ok(!/\b(210|504|130|96)\b/.test(dukandarReply));
+  assert.ok(!/3\s*free/i.test(dukandarReply));
+
+  const pricesReply = buildLocalStoreReply({ message: 'Prices of all 9 products', lang: 'en' });
+  for (const name of ['Yellow Pack', 'Pink Pack', 'Red Pack', 'White Pack', 'Fantacy', 'Pujaarchana', 'Unique', 'Hasi Khusi', 'Sukh Samriddhi']) {
+    assert.ok(pricesReply.includes(name), `Missing ${name}`);
+  }
+
+  const pinIn = buildLocalStoreReply({ message: 'Check 48-hr delivery for 712124', lang: 'en' });
+  assert.ok(pinIn.includes('Bhadreswar / Bighati'));
+
+  const pinOut = buildLocalStoreReply({ message: 'Do you deliver to 110001?', lang: 'en' });
+  assert.ok(pinOut.includes('Outside 48-Hr Zone'));
+
+  const bnReply = buildLocalStoreReply({ message: 'সব ৯টি পণ্যের দাম বলুন', lang: 'bn' });
+  assert.ok(bnReply.includes('খুচরো দাম'));
+
+  const hiReply = buildLocalStoreReply({ message: 'मुझे किसने बनाया?', lang: 'hi' });
+  assert.ok(hiReply.includes('Silence Developers'));
+  assert.ok(hiReply.includes('+91 8479976626'));
+
+  const comboReply = buildLocalStoreReply({ message: 'Do you have combo packs?', lang: 'en' });
+  assert.ok(comboReply.toLowerCase().includes('do not sell combo packs'));
 });

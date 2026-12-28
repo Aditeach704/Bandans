@@ -1,10 +1,12 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Loader2, RotateCcw, Send, Sparkles, X } from 'lucide-react';
-import type { LanguageCode } from '../types';
+import type { LanguageCode, Product } from '../types';
 import {
   type AssistantMessage,
+  buildLocalStoreReply,
   DEVELOPER_CREDIT,
   DEVELOPER_PHONE,
+  isStaticMethodNotAllowed,
   MAX_MESSAGE_CHARS,
   parseBoldSegments,
 } from '../utils/assistantLogic';
@@ -12,6 +14,7 @@ import {
 interface GeminiAssistantWidgetProps {
   lang: LanguageCode;
   hidden?: boolean;
+  products?: Product[];
 }
 
 interface CopyBundle {
@@ -124,7 +127,7 @@ function renderFormattedText(text: string) {
   );
 }
 
-export function GeminiAssistantWidget({ lang, hidden = false }: GeminiAssistantWidgetProps) {
+export function GeminiAssistantWidget({ lang, hidden = false, products }: GeminiAssistantWidgetProps) {
   const t = COPY[lang] || COPY.en;
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
@@ -218,10 +221,14 @@ export function GeminiAssistantWidget({ lang, hidden = false }: GeminiAssistantW
         : {};
 
       if (!res.ok) {
-        if (res.status === 404 && !isJson) {
-          throw new Error(
-            'The AI assistant server route is not active on this deployment yet. Please refresh or republish the app.'
-          );
+        if (isStaticMethodNotAllowed(res.status, isJson)) {
+          const fallbackReply = buildLocalStoreReply({
+            message: prompt,
+            lang,
+            products,
+          });
+          setMessages((prev) => [...prev, { role: 'assistant', text: fallbackReply }]);
+          return;
         }
         if (res.status === 502 || res.status === 504) {
           throw new Error(

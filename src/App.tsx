@@ -619,7 +619,7 @@ export default function App() {
             onNotify={showToast}
           />
         </Suspense>
-        <GeminiAssistantWidget lang={lang} />
+        <GeminiAssistantWidget lang={lang} products={products} />
         {toastNode}
       </div>
     );
@@ -804,6 +804,7 @@ export default function App() {
 
       <GeminiAssistantWidget
         lang={lang}
+        products={products}
         hidden={Boolean(cartOpen || selectedProduct || invoiceOrder)}
       />
 

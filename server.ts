@@ -668,6 +668,11 @@ app.get('/api/assistant/health', (_req: Request, res: Response) => {
   });
 });
 
+app.options('/api/assistant', (_req: Request, res: Response) => {
+  res.setHeader('Allow', 'POST, OPTIONS');
+  res.status(204).end();
+});
+
 app.post('/api/assistant', async (req: Request, res: Response) => {
   const clientIp = String(req.headers['x-forwarded-for'] || req.ip || 'unknown')
     .split(',')[0]
