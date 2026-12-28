@@ -46,9 +46,8 @@ import type {
 import {
   checkAssistantRateLimit,
   isAssistantConfigured,
-  runGemmaAssistant,
+  runStoreAssistant,
 } from './server/assistant.ts';
-import { GEMMA_PRIMARY_MODEL } from './src/utils/assistantLogic.ts';
 
 dotenv.config();
 
@@ -661,12 +660,11 @@ app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ ok: true, serverTime: new Date().toISOString() });
 });
 
-// ---------- Gemini / Gemma AI Assistant ----------
+// ---------- Store AI Assistant ----------
 
 app.get('/api/assistant/health', (_req: Request, res: Response) => {
   res.json({
     available: isAssistantConfigured(),
-    model: GEMMA_PRIMARY_MODEL,
   });
 });
 
@@ -694,7 +692,7 @@ app.post('/api/assistant', async (req: Request, res: Response) => {
   const safeProducts = rawProducts.filter(
     (p) => p && p.category !== 'combo' && !p.isCombo && !comboIds.has(p.id)
   );
-  // Merge missing seed products so Gemma always knows all 9 products.
+  // Merge missing seed products so the assistant always knows all 9 products.
   const seenIds = new Set(safeProducts.map((p) => p.id));
   const mergedProducts = [
     ...safeProducts,
@@ -702,7 +700,7 @@ app.post('/api/assistant', async (req: Request, res: Response) => {
   ];
 
   try {
-    const result = await runGemmaAssistant({
+    const result = await runStoreAssistant({
       message,
       history: body.history,
       lang: body.lang,

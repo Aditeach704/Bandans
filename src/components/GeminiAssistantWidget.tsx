@@ -3,7 +3,8 @@ import { Loader2, RotateCcw, Send, Sparkles, X } from 'lucide-react';
 import type { LanguageCode } from '../types';
 import {
   type AssistantMessage,
-  GEMMA_PRIMARY_MODEL,
+  DEVELOPER_CREDIT,
+  DEVELOPER_PHONE,
   MAX_MESSAGE_CHARS,
   parseBoldSegments,
 } from '../utils/assistantLogic';
@@ -31,11 +32,11 @@ const COPY: Record<LanguageCode, CopyBundle> = {
   en: {
     launcher: 'Ask AI',
     title: "Bandana's® AI",
-    subtitle: 'Gemini · Gemma 4',
+    subtitle: `Made by ${DEVELOPER_CREDIT} · ${DEVELOPER_PHONE}`,
     welcome:
       'Namaskar! Ask me about our 9 agarbatti & dhoop products, retail prices, Bhadreswar 48-hour delivery, PIN codes, or order tracking.',
     placeholder: 'Ask about products, prices, or PIN…',
-    thinking: 'Thinking with Gemma…',
+    thinking: 'Thinking…',
     clearLabel: 'Clear chat',
     closeLabel: 'Close AI assistant',
     sendLabel: 'Send message',
@@ -50,11 +51,11 @@ const COPY: Record<LanguageCode, CopyBundle> = {
   bn: {
     launcher: 'AI সহায়ক',
     title: "Bandana's® AI",
-    subtitle: 'Gemini · Gemma 4',
+    subtitle: `Made by ${DEVELOPER_CREDIT} · ${DEVELOPER_PHONE}`,
     welcome:
       'নমস্কার! আমাদের ৯টি ধূপকাঠি ও ধুপের দাম, ভদ্রেশ্বর ৪৮ ঘণ্টায় ডেলিভারি, পিন কোড বা অর্ডার ট্র্যাকিং সম্পর্কে জিজ্ঞাসা করুন।',
     placeholder: 'পণ্য, দাম বা পিন কোড লিখুন…',
-    thinking: 'Gemma উত্তর লিখছে…',
+    thinking: 'উত্তর লিখছে…',
     clearLabel: 'চ্যাট মুছুন',
     closeLabel: 'AI সহায়ক বন্ধ করুন',
     sendLabel: 'বার্তা পাঠান',
@@ -69,11 +70,11 @@ const COPY: Record<LanguageCode, CopyBundle> = {
   hi: {
     launcher: 'AI सहायक',
     title: "Bandana's® AI",
-    subtitle: 'Gemini · Gemma 4',
+    subtitle: `Made by ${DEVELOPER_CREDIT} · ${DEVELOPER_PHONE}`,
     welcome:
       'नमस्कार! हमारे 9 अगरबत्ती व धूप उत्पादों, कीमत, भद्रेश्वर 48-घंटे डिलीवरी, पिन कोड या ऑर्डर ट्रैकिंग के बारे में पूछें।',
     placeholder: 'उत्पाद, कीमत या पिन पूछें…',
-    thinking: 'Gemma जवाब लिख रहा है…',
+    thinking: 'जवाब लिख रहा है…',
     clearLabel: 'चैट साफ़ करें',
     closeLabel: 'AI सहायक बंद करें',
     sendLabel: 'संदेश भेजें',
@@ -131,7 +132,6 @@ export function GeminiAssistantWidget({ lang, hidden = false }: GeminiAssistantW
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [lastFailedPrompt, setLastFailedPrompt] = useState('');
-  const [activeModel, setActiveModel] = useState(GEMMA_PRIMARY_MODEL);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -225,7 +225,7 @@ export function GeminiAssistantWidget({ lang, hidden = false }: GeminiAssistantW
         }
         if (res.status === 502 || res.status === 504) {
           throw new Error(
-            'Gemma took too long to respond or the server is restarting. Please tap Retry.'
+            'The assistant took too long to respond or the server is restarting. Please tap Retry.'
           );
         }
         throw new Error(
@@ -239,12 +239,11 @@ export function GeminiAssistantWidget({ lang, hidden = false }: GeminiAssistantW
         );
       }
 
-      if (data.model) setActiveModel(data.model);
       setMessages((prev) => [...prev, { role: 'assistant', text: data.reply! }]);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         if (timedOut) {
-          setError('Gemma is taking longer than usual. Please tap Retry in a moment.');
+          setError('The assistant is taking longer than usual. Please tap Retry in a moment.');
           setLastFailedPrompt(prompt);
         }
         return;
@@ -286,7 +285,7 @@ export function GeminiAssistantWidget({ lang, hidden = false }: GeminiAssistantW
         <section
           role="dialog"
           aria-modal="false"
-          aria-label="Bandana's AI Assistant powered by Gemini and Gemma"
+          aria-label="Bandana's AI Assistant — Made by Silence Developers"
           data-testid="gemini-assistant-panel"
           className="flex h-[min(520px,calc(100vh-6rem))] w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xl animate-rise-in"
         >
@@ -303,10 +302,14 @@ export function GeminiAssistantWidget({ lang, hidden = false }: GeminiAssistantW
                 <h2 className="truncate font-display text-lg font-semibold leading-tight text-[var(--ink-primary)]">
                   {t.title}
                 </h2>
-                <p className="truncate text-[11px] text-[var(--ink-muted)]" title={activeModel}>
-                  {activeModel.startsWith('gemma-')
-                    ? 'Gemini · Gemma 4'
-                    : 'Gemini · Flash Lite (Gemma busy)'}
+                <p className="text-[11px] leading-snug text-[var(--ink-muted)]">
+                  Made by {DEVELOPER_CREDIT} ·{' '}
+                  <a
+                    href="tel:+918479976626"
+                    className="whitespace-nowrap underline decoration-[var(--line-strong)] underline-offset-2 hover:text-[var(--ink-primary)]"
+                  >
+                    {DEVELOPER_PHONE}
+                  </a>
                 </p>
               </div>
             </div>
@@ -442,7 +445,7 @@ export function GeminiAssistantWidget({ lang, hidden = false }: GeminiAssistantW
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        aria-label={open ? t.closeLabel : "Open Bandana's AI Assistant powered by Gemini & Gemma"}
+        aria-label={open ? t.closeLabel : "Open Bandana's AI Assistant — Made by Silence Developers"}
         aria-expanded={open}
         data-testid="gemini-assistant-launcher"
         className="gold-button inline-flex h-12 items-center gap-2 rounded-full border border-[var(--line-strong)] px-4 shadow-xl cursor-pointer"

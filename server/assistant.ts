@@ -1,11 +1,9 @@
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import type { LanguageCode, Product } from '../src/types.ts';
 import {
+  ASSISTANT_MODEL,
   buildAssistantSystemInstruction,
   extractPinCodes,
-  GEMINI_OVERFLOW_MODEL,
-  GEMMA_FALLBACK_MODEL,
-  GEMMA_PRIMARY_MODEL,
   isRetryableAssistantError,
   MAX_MESSAGE_CHARS,
   sanitizeAssistantHistory,
@@ -14,7 +12,7 @@ import {
 let cachedClient: GoogleGenAI | null = null;
 let cachedApiKey = '';
 
-function getGeminiClient(): GoogleGenAI | null {
+function getAiClient(): GoogleGenAI | null {
   const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return null;
   if (!cachedClient || cachedApiKey !== apiKey) {
@@ -54,22 +52,6 @@ export function checkAssistantRateLimit(ip: string): boolean {
   return true;
 }
 
-function buildGenerateContents(
-  history: Array<{ role: 'user' | 'assistant'; text: string }>,
-  latestMessage: string
-) {
-  return [
-    ...history.map((turn) => ({
-      role: turn.role === 'assistant' ? ('model' as const) : ('user' as const),
-      parts: [{ text: turn.text }],
-    })),
-    {
-      role: 'user' as const,
-      parts: [{ text: latestMessage }],
-    },
-  ];
-}
-
 function buildInteractionInput(
   history: Array<{ role: 'user' | 'assistant'; text: string }>,
   latestMessage: string
@@ -83,6 +65,10 @@ function buildInteractionInput(
     ),
     { type: 'user_input' as const, content: [{ type: 'text' as const, text: latestMessage }] },
   ];
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -103,19 +89,18 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 export interface AssistantReplyResult {
   reply: string;
-  model: string;
 }
 
-export async function runGemmaAssistant(input: {
+export async function runStoreAssistant(input: {
   message: string;
   history: unknown;
   lang?: unknown;
   products: Product[];
 }): Promise<AssistantReplyResult> {
-  const ai = getGeminiClient();
+  const ai = getAiClient();
   if (!ai) {
     const err = new Error(
-      'AI assistant is not configured right now. Please check the API key in Settings > Secrets.'
+      'AI assistant is not configured right now. Please check Settings > Secrets.'
     ) as Error & { status?: number };
     err.status = 503;
     throw err;
@@ -138,65 +123,32 @@ export async function runGemmaAssistant(input: {
     products: input.products,
     pinCodes,
   });
-  const contents = buildGenerateContents(history, message);
-
-  // 1) Try Gemma 4 models first via native generateContent with ThinkingLevel.MINIMAL.
-  // Short per-attempt timeouts ensure transient 503/latency spikes fail over immediately.
-  const gemmaModels: Array<{ model: string; timeoutMs: number }> = [
-    { model: GEMMA_PRIMARY_MODEL, timeoutMs: 8_000 },
-    { model: GEMMA_FALLBACK_MODEL, timeoutMs: 8_000 },
-  ];
+  const interactionInput = buildInteractionInput(history, message);
 
   let lastError: unknown;
-  let shouldFallbackToGemini = false;
-
-  for (const attempt of gemmaModels) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt > 0) await sleep(500);
     try {
-      const response = await withTimeout(
-        ai.models.generateContent({
-          model: attempt.model,
-          contents,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          },
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model: ASSISTANT_MODEL,
+          input: interactionInput,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: 'minimal' },
+          store: false,
         }),
-        attempt.timeoutMs
+        18_000
       );
-      const reply = String(response.text || '').trim();
+      const reply = String(interaction.output_text || '').trim();
       if (reply) {
-        return { reply, model: attempt.model };
+        return { reply };
       }
-      shouldFallbackToGemini = true;
+      lastError = new Error('The assistant returned an empty response. Please try again.');
     } catch (err) {
       lastError = err;
       if (!isRetryableAssistantError(err)) {
         break;
       }
-      shouldFallbackToGemini = true;
-    }
-  }
-
-  // 2) If both Gemma 4 models hit transient high-demand 503/timeout, seamlessly answer
-  // using Gemini 3.5 Flash Lite via the Interactions API (transparently reports model name).
-  if (shouldFallbackToGemini) {
-    try {
-      const interaction = await withTimeout(
-        ai.interactions.create({
-          model: GEMINI_OVERFLOW_MODEL,
-          input: buildInteractionInput(history, message),
-          system_instruction: systemInstruction,
-          generation_config: { thinking_level: 'minimal' },
-          store: false,
-        }),
-        14_000
-      );
-      const reply = String(interaction.output_text || '').trim();
-      if (reply) {
-        return { reply, model: GEMINI_OVERFLOW_MODEL };
-      }
-    } catch (err) {
-      lastError = err;
     }
   }
 
@@ -210,21 +162,21 @@ function mapUpstreamError(err: unknown): Error & { status?: number } {
 
   if (status === 400 && msg.includes('API_KEY')) {
     const out = new Error(
-      'The Gemini API key appears invalid. Please check it in Settings > Secrets.'
+      'The AI assistant API key appears invalid. Please check Settings > Secrets.'
     ) as Error & { status?: number };
     out.status = 400;
     return out;
   }
   if (status === 403) {
     const out = new Error(
-      'Permission denied for the Gemini API key. Please check Settings > Secrets.'
+      'Permission denied for the AI assistant API key. Please check Settings > Secrets.'
     ) as Error & { status?: number };
     out.status = 403;
     return out;
   }
   if (status === 429) {
     const out = new Error(
-      'The AI assistant is busy right now (rate limit reached). Please wait a few seconds and try again.'
+      'The AI assistant is busy right now. Please wait a few seconds and try again.'
     ) as Error & { status?: number };
     out.status = 429;
     return out;
@@ -243,9 +195,7 @@ function mapUpstreamError(err: unknown): Error & { status?: number } {
   }
 
   const out = new Error(
-    msg && msg.length < 180
-      ? `Assistant error: ${msg}`
-      : 'Could not reach the AI assistant right now. Please try again.'
+    'Could not reach the AI assistant right now. Please try again.'
   ) as Error & { status?: number };
   out.status = status >= 400 && status < 600 ? status : 502;
   return out;

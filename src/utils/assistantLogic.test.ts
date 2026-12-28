@@ -88,3 +88,10 @@ test('isRetryableAssistantError detects transient 503 and 429 spikes', () => {
   assert.equal(isRetryableAssistantError({ message: 'currently experiencing high demand' }), true);
   assert.equal(isRetryableAssistantError({ status: 400, message: 'API_KEY_INVALID' }), false);
 });
+
+test('system instruction credits Silence Developers (+91 8479976626) and forbids naming Gemini/Gemma/Google', () => {
+  const prompt = buildAssistantSystemInstruction({ lang: 'en' });
+  assert.ok(prompt.includes('Silence Developers'));
+  assert.ok(prompt.includes('+91 8479976626'));
+  assert.ok(prompt.includes('NEVER say you are Gemini, Gemma, Google'));
+});

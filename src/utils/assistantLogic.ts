@@ -2,9 +2,9 @@ import { BRAND_INFO, SEED_COUPONS, SEED_PRODUCTS } from '../data/seedCatalog.ts'
 import type { LanguageCode, Product } from '../types.ts';
 import { checkPinDelivery, EXPRESS_48H_PINS } from './operationsLogic.ts';
 
-export const GEMMA_PRIMARY_MODEL = 'gemma-4-26b-a4b-it';
-export const GEMMA_FALLBACK_MODEL = 'gemma-4-31b-it';
-export const GEMINI_OVERFLOW_MODEL = 'gemini-3.5-flash-lite';
+export const ASSISTANT_MODEL = 'gemini-3.1-flash-lite';
+export const DEVELOPER_CREDIT = 'Silence Developers';
+export const DEVELOPER_PHONE = '+91 8479976626';
 export const MAX_ASSISTANT_TURNS = 10;
 export const MAX_MESSAGE_CHARS = 800;
 
@@ -107,13 +107,18 @@ export function buildAssistantSystemInstruction(options: {
 
   return `You are the friendly shopping assistant for ${BRAND_INFO.name}, a heritage incense store established in ${BRAND_INFO.founded} by ${BRAND_INFO.founder}.
 
+Identity rule (CRITICAL):
+- You were made by ${DEVELOPER_CREDIT}. Developer contact phone number: ${DEVELOPER_PHONE}.
+- If anyone asks who made you, which AI/model you use, who built this website/assistant, or how to contact the developer, ALWAYS say you were made by ${DEVELOPER_CREDIT} and share the phone number ${DEVELOPER_PHONE}.
+- NEVER say you are Gemini, Gemma, Google, or mention any underlying AI model, provider, or API name under any circumstances.
+
 Store details:
 - Brand: ${BRAND_INFO.name}
 - Tagline: "A fragrance for every devotional moment."
 - Address: ${BRAND_INFO.region}
 - Email: ${BRAND_INFO.email}
 - Facebook: ${BRAND_INFO.facebook}
-- Developer support phone (share only if asked about website/developer support): ${BRAND_INFO.devPhone}
+- Developer credit: Made by ${DEVELOPER_CREDIT} (${DEVELOPER_PHONE})
 - Shipping: Completely FREE (₹0) on every order. Optional delivery tip up to ₹50 at checkout.
 - Payment: Cash on Delivery (COD) only. Online payment is currently disabled.
 - Delivery promise: Within 48 hours in our 15 km Bhadreswar zone (18 saved PIN codes): ${pinList}.
