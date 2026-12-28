@@ -64,6 +64,7 @@ const AdminDashboardView = lazy(() =>
   import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
 );
 import { OfflineIndicator } from './components/InstallAppControls';
+import { GeminiAssistantWidget } from './components/GeminiAssistantWidget';
 
 const CART_STORAGE_KEY = 'bandana_cart_v1';
 const THEME_STORAGE_KEY = 'bandana_theme_v2';
@@ -566,7 +567,7 @@ export default function App() {
     <div
       role="status"
       aria-live="polite"
-      className={`fixed bottom-5 right-5 z-50 rounded-sm border px-4 py-3 text-xs font-medium shadow-lg animate-rise-in ${
+      className={`fixed bottom-20 right-5 z-50 rounded-sm border px-4 py-3 text-xs font-medium shadow-lg animate-rise-in ${
         toast.isError
           ? 'border-[#b3261e]/40 bg-[#fdf2f2] text-[#7a1b16]'
           : 'border-[var(--line-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)]'
@@ -799,6 +800,11 @@ export default function App() {
       <InvoiceModal order={invoiceOrder} onClose={() => setInvoiceOrder(null)} />
 
       <OfflineIndicator />
+
+      <GeminiAssistantWidget
+        lang={lang}
+        hidden={Boolean(cartOpen || selectedProduct || invoiceOrder)}
+      />
 
       <div className="print:hidden">{toastNode}</div>
     </div>

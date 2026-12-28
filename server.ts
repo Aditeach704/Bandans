@@ -43,6 +43,12 @@ import type {
   UserProfile,
   UserRole,
 } from './src/types.ts';
+import {
+  checkAssistantRateLimit,
+  isAssistantConfigured,
+  runGemmaAssistant,
+} from './server/assistant.ts';
+import { GEMMA_PRIMARY_MODEL } from './src/utils/assistantLogic.ts';
 
 dotenv.config();
 
@@ -649,6 +655,63 @@ app.get('/uploads/:file', (req: Request, res: Response) => {
 
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ ok: true, serverTime: new Date().toISOString() });
+});
+
+// ---------- Gemini / Gemma AI Assistant ----------
+
+app.get('/api/assistant/health', (_req: Request, res: Response) => {
+  res.json({
+    available: isAssistantConfigured(),
+    model: GEMMA_PRIMARY_MODEL,
+  });
+});
+
+app.post('/api/assistant', async (req: Request, res: Response) => {
+  const clientIp = String(req.headers['x-forwarded-for'] || req.ip || 'unknown')
+    .split(',')[0]
+    .trim();
+  if (!checkAssistantRateLimit(clientIp)) {
+    res.status(429).json({
+      error: 'Too many messages sent quickly. Please wait a few seconds and try again.',
+    });
+    return;
+  }
+
+  const body = (req.body || {}) as Record<string, unknown>;
+  const message = String(body.message || '').trim();
+  if (!message) {
+    res.status(400).json({ error: 'Please enter a message.' });
+    return;
+  }
+
+  const rawProducts = readJson<Product[]>(PRODUCTS_FILE, SEED_PRODUCTS);
+  // Keep public catalog grounded strictly to non-combo items.
+  const comboIds = new Set(['daily-puja-combo', 'evening-arati-combo', 'festival-puja-combo']);
+  const safeProducts = rawProducts.filter(
+    (p) => p && p.category !== 'combo' && !p.isCombo && !comboIds.has(p.id)
+  );
+  // Merge missing seed products so Gemma always knows all 9 products.
+  const seenIds = new Set(safeProducts.map((p) => p.id));
+  const mergedProducts = [
+    ...safeProducts,
+    ...SEED_PRODUCTS.filter((p) => !seenIds.has(p.id)),
+  ];
+
+  try {
+    const result = await runGemmaAssistant({
+      message,
+      history: body.history,
+      lang: body.lang,
+      products: mergedProducts,
+    });
+    res.json(result);
+  } catch (err) {
+    const e = err as Error & { status?: number };
+    const status = e.status && e.status >= 400 && e.status < 600 ? e.status : 502;
+    res.status(status).json({
+      error: e.message || 'Could not reach the AI assistant right now. Please try again.',
+    });
+  }
 });
 
 // ---------- Auth Routes ----------
