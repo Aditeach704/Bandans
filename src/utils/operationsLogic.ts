@@ -6,8 +6,8 @@ import type {
   ManagerReport,
   ManufacturingLog,
   Order,
-} from '../types';
-import { csvEscape } from './storeLogic';
+} from '../types.ts';
+import { csvEscape } from './storeLogic.ts';
 
 export function getTodayIsoDate(now: Date = new Date()): string {
   const year = now.getFullYear();

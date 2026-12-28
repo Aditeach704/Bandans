@@ -1,4 +1,4 @@
-import type { Coupon, Product } from '../types';
+import type { Coupon, Product } from '../types.ts';
 
 export const SEED_PRODUCTS: Product[] = [
   {

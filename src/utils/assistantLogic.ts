@@ -1,9 +1,10 @@
-import { BRAND_INFO, SEED_COUPONS, SEED_PRODUCTS } from '../data/seedCatalog';
-import type { LanguageCode, Product } from '../types';
-import { checkPinDelivery, EXPRESS_48H_PINS } from './operationsLogic';
+import { BRAND_INFO, SEED_COUPONS, SEED_PRODUCTS } from '../data/seedCatalog.ts';
+import type { LanguageCode, Product } from '../types.ts';
+import { checkPinDelivery, EXPRESS_48H_PINS } from './operationsLogic.ts';
 
 export const GEMMA_PRIMARY_MODEL = 'gemma-4-26b-a4b-it';
 export const GEMMA_FALLBACK_MODEL = 'gemma-4-31b-it';
+export const GEMINI_OVERFLOW_MODEL = 'gemini-3.5-flash-lite';
 export const MAX_ASSISTANT_TURNS = 10;
 export const MAX_MESSAGE_CHARS = 800;
 

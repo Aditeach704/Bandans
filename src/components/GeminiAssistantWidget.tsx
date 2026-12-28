@@ -185,10 +185,16 @@ export function GeminiAssistantWidget({ lang, hidden = false }: GeminiAssistantW
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 55_000);
 
     try {
       const res = await fetch('/api/assistant', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'BandanaApp',
@@ -201,22 +207,48 @@ export function GeminiAssistantWidget({ lang, hidden = false }: GeminiAssistantW
         signal: controller.signal,
       });
 
-      const data = (await res.json().catch(() => ({}))) as {
-        reply?: string;
-        model?: string;
-        error?: string;
-      };
+      const contentType = res.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+      const data = isJson
+        ? ((await res.json().catch(() => ({}))) as {
+            reply?: string;
+            model?: string;
+            error?: string;
+          })
+        : {};
 
-      if (!res.ok || !data.reply) {
+      if (!res.ok) {
+        if (res.status === 404 && !isJson) {
+          throw new Error(
+            'The AI assistant server route is not active on this deployment yet. Please refresh or republish the app.'
+          );
+        }
+        if (res.status === 502 || res.status === 504) {
+          throw new Error(
+            'Gemma took too long to respond or the server is restarting. Please tap Retry.'
+          );
+        }
         throw new Error(
-          data.error || 'Could not reach the AI assistant right now. Please try again.'
+          data.error || `Assistant request failed (HTTP ${res.status}). Please tap Retry.`
+        );
+      }
+
+      if (!isJson || !data.reply) {
+        throw new Error(
+          'Received an unexpected response from the AI assistant server. Please tap Retry.'
         );
       }
 
       if (data.model) setActiveModel(data.model);
       setMessages((prev) => [...prev, { role: 'assistant', text: data.reply! }]);
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        if (timedOut) {
+          setError('Gemma is taking longer than usual. Please tap Retry in a moment.');
+          setLastFailedPrompt(prompt);
+        }
+        return;
+      }
       const msg =
         err instanceof Error
           ? err.message
@@ -224,6 +256,7 @@ export function GeminiAssistantWidget({ lang, hidden = false }: GeminiAssistantW
       setError(msg);
       setLastFailedPrompt(prompt);
     } finally {
+      window.clearTimeout(timeoutId);
       setLoading(false);
     }
   };
@@ -271,7 +304,9 @@ export function GeminiAssistantWidget({ lang, hidden = false }: GeminiAssistantW
                   {t.title}
                 </h2>
                 <p className="truncate text-[11px] text-[var(--ink-muted)]" title={activeModel}>
-                  {t.subtitle}
+                  {activeModel.startsWith('gemma-')
+                    ? 'Gemini · Gemma 4'
+                    : 'Gemini · Flash Lite (Gemma busy)'}
                 </p>
               </div>
             </div>

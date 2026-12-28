@@ -619,6 +619,7 @@ export default function App() {
             onNotify={showToast}
           />
         </Suspense>
+        <GeminiAssistantWidget lang={lang} />
         {toastNode}
       </div>
     );

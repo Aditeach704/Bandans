@@ -10,7 +10,7 @@ import type {
   ProductCategory,
   UserRole,
   WholesaleTier,
-} from '../types';
+} from '../types.ts';
 
 export const FREE_SHIPPING_THRESHOLD = 0;
 export const FLAT_SHIPPING_FEE = 0;

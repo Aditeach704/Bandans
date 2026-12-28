@@ -428,6 +428,10 @@ function attachSession(req: AuthedRequest, _res: Response, next: NextFunction): 
 }
 
 function requireCsrfForMutations(req: Request, res: Response, next: NextFunction): void {
+  if (req.path === '/assistant' || req.path === '/assistant/health') {
+    next();
+    return;
+  }
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     if (!checkSameOriginOrHeader(req)) {
       res.status(403).json({ error: 'Cross-site request blocked.' });
