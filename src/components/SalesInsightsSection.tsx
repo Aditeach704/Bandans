@@ -109,7 +109,7 @@ export function SalesInsightsSection({ orders, days: initialDays = 14 }: SalesIn
                     className="group flex h-full flex-1 flex-col items-center justify-end gap-1 cursor-pointer focus:outline-none"
                   >
                     <div
-                      className={`w-full rounded-t-[2px] transition-all duration-150 ${
+                      className={`w-full rounded-t-[2px] transition-[height,background-color] duration-150 ${
                         point.revenue > 0
                           ? isHovered
                             ? 'bg-[#f1d594]'

@@ -417,7 +417,7 @@ export function DashboardShell({
     <div className="relative flex min-h-[calc(100vh-4rem)] w-full bg-[var(--bg-page)]">
       {/* Desktop Permanent Collapsible Sidebar Drawer */}
       <aside
-        className={`hidden lg:block shrink-0 border-r border-[var(--line)] transition-all duration-200 ${
+        className={`hidden lg:block shrink-0 border-r border-[var(--line)] transition-[width] duration-200 ${
           desktopCollapsed ? 'w-16' : 'w-72'
         }`}
       >
@@ -448,7 +448,7 @@ export function DashboardShell({
       {/* Main Content Area */}
       <div className="min-w-0 flex-1 flex flex-col">
         {/* Workspace Toolbar */}
-        <div className="sticky top-16 z-20 border-b border-[var(--line)] bg-[var(--bg-header)] backdrop-blur-md">
+        <div className="sticky top-16 z-20 border-b border-[var(--line)] bg-[var(--bg-header)] sm:backdrop-blur-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
             <div className="flex items-center gap-3 min-w-0">
               <button

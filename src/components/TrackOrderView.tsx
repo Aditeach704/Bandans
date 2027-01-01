@@ -177,7 +177,7 @@ export function TrackOrderView({
                   <div key={stage} className="space-y-2">
                     <div className="h-1.5 overflow-hidden rounded-full bg-[var(--line)]">
                       <div
-                        className={`h-full rounded-full transition-all duration-500 ${
+                        className={`h-full rounded-full transition-[width,background-color] duration-500 ${
                           reached
                             ? 'w-full bg-[var(--accent)] animate-progress-grow'
                             : 'w-0 bg-[var(--accent)]'

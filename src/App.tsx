@@ -21,7 +21,6 @@ import {
   fetchMe,
   fetchMyCustomerNotifications,
   fetchProducts,
-  fetchReviews,
   logoutSession,
   markCustomerNotificationsRead,
   openSafeEventSource,
@@ -250,12 +249,6 @@ export default function App() {
         if (active) setAuthChecked(true);
       });
 
-    fetchReviews()
-      .then((revList) => {
-        if (active && Array.isArray(revList)) setReviews(revList);
-      })
-      .catch(() => {});
-
     fetchCoupons()
       .then((couponList) => {
         if (active && Array.isArray(couponList)) setCoupons(couponList);
@@ -288,9 +281,12 @@ export default function App() {
           const payload = JSON.parse(event.data) as { review?: Review };
           if (!payload.review) return;
           const incoming = payload.review;
-          setReviews((prev) =>
-            prev.some((r) => r.id === incoming.id) ? prev : [incoming, ...prev]
-          );
+          setReviews((prev) => {
+            if (prev.some((r) => r.id === incoming.id)) return prev;
+            return [incoming, ...prev].sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+          });
         } catch {
           // Ignore malformed SSE payloads.
         }
@@ -350,7 +346,7 @@ export default function App() {
       });
 
     return openSafeEventSource('/api/customer/notifications/stream', {
-      'notification:created': (event) => {
+      'customer_notification:created': (event) => {
         try {
           const payload = JSON.parse(event.data) as { notification?: CustomerNotification };
           const incoming = payload.notification;
@@ -379,7 +375,9 @@ export default function App() {
     if (products.length === 0) return;
     setCart((prev) => {
       const next = normalizeCartForRole(prev, products, currentUser?.role);
-      const changed = next.some((item, idx) => item.quantity !== prev[idx]?.quantity);
+      const changed =
+        next.length !== prev.length ||
+        next.some((item, idx) => item.quantity !== prev[idx]?.quantity);
       return changed ? next : prev;
     });
   }, [currentUser?.role, products]);

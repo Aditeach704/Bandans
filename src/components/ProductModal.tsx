@@ -195,7 +195,7 @@ export function ProductModal({
             onClick={() => onToggleWishlist(product.id)}
             aria-label={isSaved ? 'Remove from favorites' : 'Save to favorites'}
             aria-pressed={isSaved}
-            className={`inline-flex h-9 w-9 items-center justify-center rounded-sm border cursor-pointer transition-all duration-200 hover:scale-105 ${
+            className={`inline-flex h-9 w-9 items-center justify-center rounded-sm border cursor-pointer transition-[transform,background-color,border-color,color] duration-200 hover:scale-105 ${
               isSaved
                 ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[#1a0710]'
                 : 'border-[var(--line-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-[var(--accent)]'

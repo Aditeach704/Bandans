@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Bell,
@@ -97,6 +97,15 @@ export function HomeView({
   const [pinResult, setPinResult] = useState<PinCheckResult | null>(null);
   const [showPinList, setShowPinList] = useState(false);
   const catalogRef = useRef<HTMLElement>(null);
+  const addedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (addedTimerRef.current !== null) {
+        window.clearTimeout(addedTimerRef.current);
+      }
+    };
+  }, []);
 
   const safeProducts = Array.isArray(products) ? products : [];
   const safeReviews = Array.isArray(reviews) ? reviews : [];
@@ -148,8 +157,12 @@ export function HomeView({
     const chosenPrice = getChosenPrice(product);
     onAddToCart(product, qty, chosenPrice);
     setAddedId(`${product.id}-${qty}`);
-    window.setTimeout(() => {
+    if (addedTimerRef.current !== null) {
+      window.clearTimeout(addedTimerRef.current);
+    }
+    addedTimerRef.current = window.setTimeout(() => {
       setAddedId((curr) => (curr === `${product.id}-${qty}` ? null : curr));
+      addedTimerRef.current = null;
     }, 950);
   };
 
@@ -534,7 +547,7 @@ export function HomeView({
                       onClick={() => onToggleWishlist(product.id)}
                       aria-label={isSaved ? `Remove ${product.name} from favorites` : `Save ${product.name} to favorites`}
                       aria-pressed={isSaved}
-                      className={`absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-sm border cursor-pointer transition-all duration-200 hover:scale-105 ${
+                      className={`absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-sm border cursor-pointer transition-[transform,background-color,border-color,color] duration-200 hover:scale-105 ${
                         isSaved
                           ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[#1a0710]'
                           : 'border-white/30 bg-black/60 text-white hover:border-[var(--accent-gold)] hover:text-[var(--accent-gold)]'

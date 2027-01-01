@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Menu, Moon, ShoppingBag, Sun, X } from 'lucide-react';
+import { Menu, Moon, ShoppingBag, Sun, UserPlus, X } from 'lucide-react';
 import type { AppView, LanguageCode, ThemeMode, UserProfile } from '../types';
 import { TRANSLATIONS } from '../utils/i18n';
 import { PWAInstallButton } from './InstallAppControls';
@@ -64,13 +64,13 @@ export function Header({
   };
 
   return (
-    <header className="app-header sticky top-0 z-40 backdrop-blur-md">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5">
+    <header className="app-header sticky top-0 z-40 sm:backdrop-blur-sm">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 sm:gap-4 px-4 sm:px-5 py-3.5">
         {/* Zone 1: Wordmark */}
         <button
           type="button"
           onClick={() => handleNav('home')}
-          className="font-display text-2xl font-semibold tracking-[0.04em] text-[var(--ink-primary)] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+          className="font-display text-xl sm:text-2xl font-semibold tracking-[0.04em] text-[var(--ink-primary)] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
         >
           Bandana's®
         </button>
@@ -100,8 +100,8 @@ export function Header({
           })}
         </nav>
 
-        {/* Zone 3: Language, Theme, and Bag */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Zone 3: Language, Theme, Sign up, and Bag */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <div
             role="group"
             aria-label="Language"
@@ -144,11 +144,24 @@ export function Header({
             )}
           </button>
 
+          {!currentUser && (
+            <button
+              type="button"
+              onClick={() => handleNav('auth')}
+              aria-label={t.auth.signupLink}
+              title={t.auth.signupLink}
+              className="outline-button inline-flex h-9 items-center justify-center gap-1.5 rounded-sm px-2.5 sm:px-3.5 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0 cursor-pointer transition-transform duration-150 hover:scale-[1.02] active:scale-[0.98]"
+            >
+              <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{t.auth.signupLink}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenCart}
             aria-label={`Open shopping bag (${cartCount} items)`}
-            className={`gold-button inline-flex items-center gap-1.5 rounded-sm px-3.5 py-2 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`gold-button inline-flex h-9 items-center gap-1.5 rounded-sm px-2.5 sm:px-3.5 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0 cursor-pointer ${
               bagBump ? 'animate-bag-bump' : ''
             }`}
           >
@@ -190,6 +203,16 @@ export function Header({
               </button>
             );
           })}
+          {!currentUser && (
+            <button
+              type="button"
+              onClick={() => handleNav('auth')}
+              className="outline-button mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-sm px-4 py-2.5 text-xs font-semibold cursor-pointer"
+            >
+              <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{t.auth.signupLink}</span>
+            </button>
+          )}
           <div className="pt-3 flex items-center justify-between">
             <span className="text-xs text-[var(--ink-muted)]">Language</span>
             <div className="inline-flex items-center gap-1 rounded-sm border border-[var(--line)] bg-[var(--bg-subtle)] p-0.5 text-xs">

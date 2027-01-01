@@ -384,18 +384,6 @@ html[data-theme="light"] [class*="bg-[#0f080b]"] {
   60% { opacity: 1; transform: scale(1.14); }
   100% { opacity: 1; transform: scale(1); }
 }
-@keyframes smokeDrift {
-  0% { opacity: 0; transform: translate3d(0, 12px, 0) scaleX(0.95); }
-  30% { opacity: 0.42; }
-  70% { opacity: 0.24; }
-  100% { opacity: 0; transform: translate3d(10px, -48px, 0) scaleX(1.12); }
-}
-@keyframes smokeDriftAlt {
-  0% { opacity: 0; transform: translate3d(0, 10px, 0) scaleX(1.04); }
-  35% { opacity: 0.34; }
-  75% { opacity: 0.16; }
-  100% { opacity: 0; transform: translate3d(-12px, -56px, 0) scaleX(0.94); }
-}
 @keyframes progressGrow {
   from { transform: scaleX(0); transform-origin: left center; }
   to { transform: scaleX(1); transform-origin: left center; }
@@ -422,11 +410,9 @@ html[data-theme="light"] [class*="bg-[#0f080b]"] {
 .animate-bag-bump { animation: bagBump 280ms cubic-bezier(0.16, 1, 0.3, 1); }
 .animate-heart-pop { animation: heartPop 260ms cubic-bezier(0.16, 1, 0.3, 1); }
 .animate-check-pop { animation: checkPop 220ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-.animate-smoke-drift { animation: smokeDrift 7.5s ease-in-out infinite; }
-.animate-smoke-drift-alt { animation: smokeDriftAlt 9.2s ease-in-out 2.1s infinite; }
 .animate-progress-grow { animation: progressGrow 480ms cubic-bezier(0.16, 1, 0.3, 1) both; }
 .animate-icon-spin-in { animation: iconSpinIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-.animate-launcher-glow { animation: launcherGlow 3.2s ease-in-out infinite; }
+.animate-launcher-glow { animation: launcherGlow 2.4s ease-out 1 both; }
 
 .gold-divider-sheen {
   position: relative;
@@ -441,7 +427,7 @@ html[data-theme="light"] [class*="bg-[#0f080b]"] {
   height: 2px;
   background: linear-gradient(90deg, transparent 0%, rgba(217, 184, 117, 0.72) 50%, transparent 100%);
   transform: translateX(-100%);
-  animation: goldShimmer 4.8s ease-in-out infinite;
+  animation: goldShimmer 1.8s ease-out 0.3s 1;
   pointer-events: none;
 }
 
@@ -458,8 +444,6 @@ html[data-theme="light"] [class*="bg-[#0f080b]"] {
   .animate-bag-bump,
   .animate-heart-pop,
   .animate-check-pop,
-  .animate-smoke-drift,
-  .animate-smoke-drift-alt,
   .animate-progress-grow,
   .animate-icon-spin-in,
   .animate-launcher-glow,

@@ -144,7 +144,7 @@ export function AuthView({
     <div className={standalone ? 'min-h-screen flex flex-col bg-[var(--bg-page)]' : 'py-12'}>
       {/* Minimal Top Bar on Standalone Auth Gate */}
       {standalone && (
-        <header className="app-header sticky top-0 z-30 backdrop-blur-md">
+        <header className="app-header sticky top-0 z-30 sm:backdrop-blur-sm">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5">
             <div className="flex items-center gap-4">
               <button
