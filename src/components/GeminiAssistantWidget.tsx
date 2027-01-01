@@ -294,7 +294,7 @@ export function GeminiAssistantWidget({ lang, hidden = false, products }: Gemini
           aria-modal="false"
           aria-label="Bandana's AI Assistant — Made by Silence Developers"
           data-testid="gemini-assistant-panel"
-          className="flex h-[min(520px,calc(100vh-6rem))] w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xl animate-rise-in"
+          className="flex h-[min(520px,calc(100vh-6rem))] w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xl animate-modal-pop"
         >
           {/* Header */}
           <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--bg-subtle)] px-4 py-3">
@@ -369,13 +369,13 @@ export function GeminiAssistantWidget({ lang, hidden = false, products }: Gemini
 
             {messages.map((msg, idx) =>
               msg.role === 'user' ? (
-                <div key={idx} className="flex justify-end">
-                  <div className="max-w-[85%] rounded-md bg-[var(--accent)] px-3.5 py-2 text-[var(--accent-fg)] leading-relaxed break-words">
+                <div key={idx} className="flex justify-end animate-rise-in">
+                  <div className="max-w-[85%] rounded-md bg-[var(--accent)] px-3.5 py-2 text-[var(--accent-fg)] leading-relaxed break-words shadow-sm">
                     {msg.text}
                   </div>
                 </div>
               ) : (
-                <div key={idx} className="flex justify-start">
+                <div key={idx} className="flex justify-start animate-rise-in">
                   <div className="max-w-[90%] rounded-md border border-[var(--line)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-[var(--ink-primary)]">
                     {renderFormattedText(msg.text)}
                   </div>
@@ -449,25 +449,33 @@ export function GeminiAssistantWidget({ lang, hidden = false, products }: Gemini
       )}
 
       {/* Floating Bottom-Right Launcher */}
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-label={open ? t.closeLabel : "Open Bandana's AI Assistant — Made by Silence Developers"}
-        aria-expanded={open}
-        data-testid="gemini-assistant-launcher"
-        className="gold-button inline-flex h-12 items-center gap-2 rounded-full border border-[var(--line-strong)] px-4 shadow-xl cursor-pointer"
-      >
-        {open ? (
-          <X className="h-5 w-5" aria-hidden="true" />
-        ) : (
-          <>
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
-            <span className="text-xs font-semibold tracking-wide whitespace-nowrap">
-              {t.launcher}
-            </span>
-          </>
+      <div className="relative">
+        {!open && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 rounded-full bg-[var(--accent)] animate-launcher-glow"
+          />
         )}
-      </button>
+        <button
+          type="button"
+          onClick={() => setOpen((prev) => !prev)}
+          aria-label={open ? t.closeLabel : "Open Bandana's AI Assistant — Made by Silence Developers"}
+          aria-expanded={open}
+          data-testid="gemini-assistant-launcher"
+          className="gold-button relative inline-flex h-12 items-center gap-2 rounded-full border border-[var(--line-strong)] px-4 shadow-xl cursor-pointer transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98]"
+        >
+          {open ? (
+            <X key="close" className="h-5 w-5 animate-icon-spin-in" aria-hidden="true" />
+          ) : (
+            <>
+              <Sparkles key="sparkle" className="h-4 w-4 animate-icon-spin-in" aria-hidden="true" />
+              <span className="text-xs font-semibold tracking-wide whitespace-nowrap">
+                {t.launcher}
+              </span>
+            </>
+          )}
+        </button>
+      </div>
     </div>
   );
 }

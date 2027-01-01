@@ -171,11 +171,13 @@ a,
   background: var(--bg-surface);
   border: 1px solid var(--line);
   box-shadow: var(--card-shadow);
-  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), border-color 200ms ease;
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1), border-color 220ms ease, box-shadow 220ms ease;
 }
 
 .surface-card:hover {
   border-color: var(--line-strong);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 28px -14px rgba(31, 20, 25, 0.16);
 }
 
 .surface-subtle {
@@ -304,6 +306,9 @@ html[data-theme="light"] [class*="text-[#f9d2d2]"],
 html[data-theme="light"] [class*="text-[#e08c8c]"] {
   color: var(--danger) !important;
 }
+html[data-theme="light"] [class*="text-[#7ed9a6]"] {
+  color: var(--success) !important;
+}
 html[data-theme="light"] [class*="border-[#d9b875]"] {
   border-color: var(--line) !important;
 }
@@ -350,10 +355,95 @@ html[data-theme="light"] [class*="bg-[#0f080b]"] {
   from { opacity: 0; transform: translateY(10px); }
   to { opacity: 1; transform: translateY(0); }
 }
+@keyframes heroReveal {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes cardEnter {
+  from { opacity: 0; transform: translateY(16px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes modalPop {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes bagBump {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.12); }
+  70% { transform: scale(0.96); }
+  100% { transform: scale(1); }
+}
+@keyframes heartPop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.28); }
+  75% { transform: scale(0.94); }
+  100% { transform: scale(1); }
+}
+@keyframes checkPop {
+  0% { opacity: 0; transform: scale(0.7); }
+  60% { opacity: 1; transform: scale(1.14); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes smokeDrift {
+  0% { opacity: 0; transform: translate3d(0, 12px, 0) scaleX(0.95); }
+  30% { opacity: 0.42; }
+  70% { opacity: 0.24; }
+  100% { opacity: 0; transform: translate3d(10px, -48px, 0) scaleX(1.12); }
+}
+@keyframes smokeDriftAlt {
+  0% { opacity: 0; transform: translate3d(0, 10px, 0) scaleX(1.04); }
+  35% { opacity: 0.34; }
+  75% { opacity: 0.16; }
+  100% { opacity: 0; transform: translate3d(-12px, -56px, 0) scaleX(0.94); }
+}
+@keyframes progressGrow {
+  from { transform: scaleX(0); transform-origin: left center; }
+  to { transform: scaleX(1); transform-origin: left center; }
+}
+@keyframes iconSpinIn {
+  from { opacity: 0; transform: rotate(-45deg) scale(0.8); }
+  to { opacity: 1; transform: rotate(0deg) scale(1); }
+}
+@keyframes goldShimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+@keyframes launcherGlow {
+  0%, 100% { transform: scale(1); opacity: 0.45; }
+  50% { transform: scale(1.14); opacity: 0.08; }
+}
 
 .animate-fade-in { animation: fadeIn 180ms ease-out both; }
 .animate-slide-right { animation: slideInRight 240ms cubic-bezier(0.16, 1, 0.3, 1) both; }
 .animate-rise-in { animation: riseIn 240ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-hero-reveal { animation: heroReveal 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-card-enter { animation: cardEnter 360ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-modal-pop { animation: modalPop 210ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-bag-bump { animation: bagBump 280ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-heart-pop { animation: heartPop 260ms cubic-bezier(0.16, 1, 0.3, 1); }
+.animate-check-pop { animation: checkPop 220ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-smoke-drift { animation: smokeDrift 7.5s ease-in-out infinite; }
+.animate-smoke-drift-alt { animation: smokeDriftAlt 9.2s ease-in-out 2.1s infinite; }
+.animate-progress-grow { animation: progressGrow 480ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-icon-spin-in { animation: iconSpinIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-launcher-glow { animation: launcherGlow 3.2s ease-in-out infinite; }
+
+.gold-divider-sheen {
+  position: relative;
+  overflow: hidden;
+}
+.gold-divider-sheen::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 0%, rgba(217, 184, 117, 0.72) 50%, transparent 100%);
+  transform: translateX(-100%);
+  animation: goldShimmer 4.8s ease-in-out infinite;
+  pointer-events: none;
+}
 
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -361,7 +451,19 @@ html[data-theme="light"] [class*="bg-[#0f080b]"] {
   }
   .animate-fade-in,
   .animate-slide-right,
-  .animate-rise-in {
+  .animate-rise-in,
+  .animate-hero-reveal,
+  .animate-card-enter,
+  .animate-modal-pop,
+  .animate-bag-bump,
+  .animate-heart-pop,
+  .animate-check-pop,
+  .animate-smoke-drift,
+  .animate-smoke-drift-alt,
+  .animate-progress-grow,
+  .animate-icon-spin-in,
+  .animate-launcher-glow,
+  .gold-divider-sheen::after {
     animation: none;
   }
   .gold-button,
@@ -369,5 +471,8 @@ html[data-theme="light"] [class*="bg-[#0f080b]"] {
   .surface-card,
   .nav-link::after {
     transition: none;
+  }
+  .surface-card:hover {
+    transform: none;
   }
 }

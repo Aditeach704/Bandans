@@ -163,7 +163,7 @@ export function HomeView({
     }
   };
 
-  const missingPhotosCount = products.filter((p) => !p.image).length;
+  const missingPhotosCount = safeProducts.filter((p) => !p.image).length;
 
   return (
     <div className="space-y-20 pb-20">
@@ -215,26 +215,35 @@ export function HomeView({
         <div className="mx-auto max-w-6xl px-5 py-12 md:py-20">
           <div className="grid items-stretch gap-10 lg:grid-cols-12">
             <div className="flex flex-col justify-center space-y-6 lg:col-span-6">
-              <div className="text-xs font-medium tracking-[0.06em] text-[var(--accent-gold)]">
+              <div
+                className="text-xs font-medium tracking-[0.06em] text-[var(--accent-gold)] animate-hero-reveal"
+                style={{ animationDelay: '0ms' }}
+              >
                 {t.hero.eyebrow}
               </div>
               <h1
-                className="font-display font-semibold leading-[1.04] tracking-tight text-[var(--ink-primary)]"
-                style={{ fontSize: 'clamp(2.5rem, 4.5vw, 4.1rem)', textWrap: 'balance' }}
+                className="font-display font-semibold leading-[1.04] tracking-tight text-[var(--ink-primary)] animate-hero-reveal"
+                style={{ fontSize: 'clamp(2.5rem, 4.5vw, 4.1rem)', textWrap: 'balance', animationDelay: '60ms' }}
               >
                 {t.hero.title}
               </h1>
-              <p className="max-w-lg text-base leading-relaxed text-[var(--ink-secondary)]">
+              <p
+                className="max-w-lg text-base leading-relaxed text-[var(--ink-secondary)] animate-hero-reveal"
+                style={{ animationDelay: '120ms' }}
+              >
                 {t.hero.subtitle}
               </p>
-              <div className="flex flex-wrap items-center gap-5 pt-1">
+              <div
+                className="flex flex-wrap items-center gap-5 pt-1 animate-hero-reveal"
+                style={{ animationDelay: '170ms' }}
+              >
                 <button
                   type="button"
                   onClick={() => scrollToCatalog('all')}
-                  className="gold-button inline-flex items-center gap-2 rounded-sm px-6 py-3 text-sm font-semibold cursor-pointer whitespace-nowrap"
+                  className="gold-button group inline-flex items-center gap-2 rounded-sm px-6 py-3 text-sm font-semibold cursor-pointer whitespace-nowrap"
                 >
                   <span>{t.hero.exploreCta}</span>
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
@@ -244,7 +253,12 @@ export function HomeView({
                   {t.hero.storyCta}
                 </button>
               </div>
-              <div className="pt-2 text-xs text-[var(--ink-muted)]">{t.hero.metaLine}</div>
+              <div
+                className="pt-2 text-xs text-[var(--ink-muted)] animate-hero-reveal"
+                style={{ animationDelay: '220ms' }}
+              >
+                {t.hero.metaLine}
+              </div>
 
               {/* 48-Hour PIN Code Delivery Checker (#6) */}
               <form
@@ -252,7 +266,8 @@ export function HomeView({
                   e.preventDefault();
                   setPinResult(checkPinDelivery(pinInput));
                 }}
-                className="max-w-md pt-2 space-y-2"
+                className="max-w-md pt-2 space-y-2 animate-hero-reveal"
+                style={{ animationDelay: '270ms' }}
               >
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1">
@@ -285,7 +300,7 @@ export function HomeView({
                 {pinResult && (
                   <p
                     role="status"
-                    className={`text-xs flex items-start gap-1.5 ${
+                    className={`text-xs flex items-start gap-1.5 animate-rise-in ${
                       pinResult.serviceable
                         ? 'text-[var(--success)]'
                         : pinResult.valid
@@ -330,15 +345,15 @@ export function HomeView({
               </form>
             </div>
 
-            <div className="lg:col-span-6">
-              <div className="relative h-full min-h-[300px] lg:min-h-[430px] overflow-hidden rounded-md border border-[var(--line)] bg-[#230a15] shadow-md">
+            <div className="lg:col-span-6 animate-modal-pop" style={{ animationDelay: '100ms' }}>
+              <div className="group relative h-full min-h-[300px] lg:min-h-[430px] overflow-hidden rounded-md border border-[var(--line)] bg-[#230a15] shadow-md">
                 <img
                   src={HERO_IMG}
                   alt="Lit agarbatti incense stick in a hammered brass holder beside a glowing diya oil lamp"
                   fetchPriority="high"
                   decoding="async"
                   referrerPolicy="no-referrer"
-                  className="h-full w-full object-cover"
+                  className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
                 />
                 <div
                   className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#16050c]/85 via-transparent to-transparent"
@@ -361,7 +376,7 @@ export function HomeView({
 
       {/* 2. Featured Collection Grid */}
       <section ref={catalogRef} id="collection" className="mx-auto max-w-6xl px-5 scroll-mt-24">
-        <div className="flex flex-col gap-5 border-b border-[var(--line)] pb-6 md:flex-row md:items-end md:justify-between">
+        <div className="gold-divider-sheen flex flex-col gap-5 border-b border-[var(--line)] pb-6 md:flex-row md:items-end md:justify-between">
           <div className="space-y-2">
             <h2 className="font-display text-3xl md:text-4xl font-semibold text-[var(--ink-primary)]">
               {t.catalog.title}
@@ -487,7 +502,7 @@ export function HomeView({
           </div>
         ) : (
           <div className="mt-8 grid gap-7 sm:grid-cols-2 lg:grid-cols-3">
-            {filtered.map((product) => {
+            {filtered.map((product, index) => {
               const priceOptions = getAllowedPrices(product);
               const hasVariants = priceOptions.length > 1;
               const chosenPrice = getChosenPrice(product);
@@ -499,29 +514,37 @@ export function HomeView({
               return (
                 <article
                   key={product.id}
-                  className="surface-card group flex flex-col rounded-md overflow-hidden"
+                  style={{ animationDelay: `${Math.min(index, 8) * 45}ms` }}
+                  className="surface-card group flex flex-col rounded-md overflow-hidden animate-card-enter"
                 >
-                  <div className="relative">
+                  <div className="relative overflow-hidden">
                     <button
                       type="button"
                       onClick={() => onSelectProduct(product)}
                       aria-label={`View details for ${product.name}`}
                       className="block w-full aspect-[4/3] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
-                      <ProductArtwork product={product} className="h-full w-full" />
+                      <ProductArtwork
+                        product={product}
+                        className="h-full w-full transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+                      />
                     </button>
                     <button
                       type="button"
                       onClick={() => onToggleWishlist(product.id)}
                       aria-label={isSaved ? `Remove ${product.name} from favorites` : `Save ${product.name} to favorites`}
                       aria-pressed={isSaved}
-                      className={`absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-sm border cursor-pointer transition-colors ${
+                      className={`absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-sm border cursor-pointer transition-all duration-200 hover:scale-105 ${
                         isSaved
                           ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[#1a0710]'
                           : 'border-white/30 bg-black/60 text-white hover:border-[var(--accent-gold)] hover:text-[var(--accent-gold)]'
                       }`}
                     >
-                      <Heart className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} aria-hidden="true" />
+                      <Heart
+                        key={isSaved ? 'saved' : 'unsaved'}
+                        className={`h-4 w-4 ${isSaved ? 'fill-current animate-heart-pop' : ''}`}
+                        aria-hidden="true"
+                      />
                     </button>
                   </div>
 
@@ -625,7 +648,7 @@ export function HomeView({
                             const quickQtys = isDukandar
                               ? getDukandarQuickQuantities(product)
                               : BULK_SHORTCUTS;
-                            const defaultAddQty = isDukandar ? 1 : 1;
+                            const defaultAddQty = 1;
                             const unitShort = dukanCfg
                               ? dukanCfg.unit === 'dozen'
                                 ? 'doz'
@@ -644,8 +667,8 @@ export function HomeView({
                                 >
                                   {addedId === `${product.id}-${defaultAddQty}` ? (
                                     <>
-                                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                                      <span>{t.catalog.added}</span>
+                                      <Check className="h-3.5 w-3.5 animate-check-pop" aria-hidden="true" />
+                                      <span className="animate-fade-in">{t.catalog.added}</span>
                                     </>
                                   ) : (
                                     <span>
@@ -755,7 +778,7 @@ export function HomeView({
             <button
               type="button"
               onClick={() => {
-                if (products[0]) onSelectProduct(products[0]);
+                if (safeProducts[0]) onSelectProduct(safeProducts[0]);
               }}
               className="outline-button rounded-sm px-4 py-2 text-xs font-semibold cursor-pointer self-start sm:self-auto"
             >
@@ -763,13 +786,13 @@ export function HomeView({
             </button>
           </div>
 
-          {reviews.length === 0 ? (
+          {safeReviews.length === 0 ? (
             <p className="text-sm text-[var(--ink-muted)] py-6 text-center">
               {t.reviews.noReviewsYet}
             </p>
           ) : (
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {reviews.slice(0, 6).map((rev) => {
+              {safeReviews.slice(0, 6).map((rev) => {
                 const canDelete =
                   currentUser && (currentUser.id === rev.userId || currentUser.role === 'admin');
                 return (

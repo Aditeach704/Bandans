@@ -578,7 +578,7 @@ export default function App() {
   ) : null;
 
   // Only wait for auth check on dedicated /staff-login or /admin-login routes;
-  // render the storefront immediately with all 12 products.
+  // render the storefront immediately with all 9 core products.
   if (!authChecked && view === 'auth' && lockedAuthRole) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] text-[var(--ink-primary)]">

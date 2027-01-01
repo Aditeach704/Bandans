@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Menu, Moon, ShoppingBag, Sun, X } from 'lucide-react';
 import type { AppView, LanguageCode, ThemeMode, UserProfile } from '../types';
 import { TRANSLATIONS } from '../utils/i18n';
@@ -28,7 +28,19 @@ export function Header({
   onOpenCart,
 }: HeaderProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [bagBump, setBagBump] = useState(false);
+  const prevCartCountRef = useRef(cartCount);
   const t = TRANSLATIONS[lang];
+
+  useEffect(() => {
+    if (cartCount > prevCartCountRef.current) {
+      setBagBump(true);
+      const timer = window.setTimeout(() => setBagBump(false), 320);
+      prevCartCountRef.current = cartCount;
+      return () => window.clearTimeout(timer);
+    }
+    prevCartCountRef.current = cartCount;
+  }, [cartCount]);
 
   const navItems: { view: AppView; label: string }[] = [
     { view: 'home', label: t.nav.shop },
@@ -123,16 +135,22 @@ export function Header({
             type="button"
             onClick={onToggleTheme}
             aria-label={theme === 'light' ? t.theme.switchToDark : t.theme.switchToLight}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-[var(--line)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-[var(--accent)] cursor-pointer shrink-0"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-[var(--line)] bg-[var(--bg-surface)] text-[var(--ink-primary)] transition-colors hover:border-[var(--accent)] cursor-pointer shrink-0"
           >
-            {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+            {theme === 'light' ? (
+              <Moon key="moon" className="h-4 w-4 animate-icon-spin-in" />
+            ) : (
+              <Sun key="sun" className="h-4 w-4 animate-icon-spin-in" />
+            )}
           </button>
 
           <button
             type="button"
             onClick={onOpenCart}
             aria-label={`Open shopping bag (${cartCount} items)`}
-            className="gold-button inline-flex items-center gap-1.5 rounded-sm px-3.5 py-2 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0 cursor-pointer"
+            className={`gold-button inline-flex items-center gap-1.5 rounded-sm px-3.5 py-2 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0 cursor-pointer ${
+              bagBump ? 'animate-bag-bump' : ''
+            }`}
           >
             <ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{t.nav.bag}</span>
@@ -155,7 +173,7 @@ export function Header({
       {mobileOpen && (
         <nav
           aria-label="Mobile navigation"
-          className="lg:hidden border-t border-[var(--line)] bg-[var(--bg-surface)] px-5 py-4 flex flex-col gap-1 animate-fade-in"
+          className="lg:hidden border-t border-[var(--line)] bg-[var(--bg-surface)] px-5 py-4 flex flex-col gap-1 animate-rise-in"
         >
           {navItems.map((item) => {
             const isActive = activeView === item.view;

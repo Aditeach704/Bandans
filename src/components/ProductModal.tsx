@@ -186,7 +186,7 @@ export function ProductModal({
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-md border border-[var(--line)] bg-[var(--bg-surface)] shadow-2xl animate-rise-in"
+        className="relative w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-md border border-[var(--line)] bg-[var(--bg-surface)] shadow-2xl animate-modal-pop"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="absolute right-4 top-4 z-10 flex items-center gap-2">
@@ -195,13 +195,16 @@ export function ProductModal({
             onClick={() => onToggleWishlist(product.id)}
             aria-label={isSaved ? 'Remove from favorites' : 'Save to favorites'}
             aria-pressed={isSaved}
-            className={`inline-flex h-9 w-9 items-center justify-center rounded-sm border cursor-pointer transition-colors ${
+            className={`inline-flex h-9 w-9 items-center justify-center rounded-sm border cursor-pointer transition-all duration-200 hover:scale-105 ${
               isSaved
                 ? 'border-[var(--accent-gold)] bg-[var(--accent-gold)] text-[#1a0710]'
                 : 'border-[var(--line-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-[var(--accent)]'
             }`}
           >
-            <Heart className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} />
+            <Heart
+              key={isSaved ? 'saved' : 'unsaved'}
+              className={`h-4 w-4 ${isSaved ? 'fill-current animate-heart-pop' : ''}`}
+            />
           </button>
           <button
             type="button"
@@ -516,9 +519,9 @@ export function ProductModal({
                     type="button"
                     onClick={() => setRating(n)}
                     aria-label={`${n} stars`}
-                    className="cursor-pointer text-[var(--accent-gold)] p-0.5"
+                    className="cursor-pointer text-[var(--accent-gold)] p-0.5 transition-transform duration-150 hover:scale-125 active:scale-95"
                   >
-                    <Star className={`h-5 w-5 ${n <= rating ? 'fill-current' : 'opacity-30'}`} />
+                    <Star className={`h-5 w-5 transition-opacity ${n <= rating ? 'fill-current' : 'opacity-30'}`} />
                   </button>
                 ))}
               </div>

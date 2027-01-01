@@ -86,7 +86,7 @@ export function TrackOrderView({
 
   return (
     <div className="mx-auto max-w-4xl px-6 py-16 md:py-24 space-y-10">
-      <div className="space-y-3">
+      <div className="space-y-3 animate-hero-reveal">
         <div className="text-xs tracking-[0.08em] text-[#d9b875]">
           Order Status
         </div>
@@ -143,7 +143,7 @@ export function TrackOrderView({
               <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-[#b8a3a7] tabular-nums">
                 <span>Placed {new Date(order.createdAt).toLocaleString('en-IN')}</span>
                 {order.status !== 'Cancelled' && order.status !== 'Delivered' && (
-                  <span className="inline-flex items-center gap-1 font-medium text-[#7ed9a6]">
+                  <span className="inline-flex items-center gap-1 font-medium text-[var(--success)]">
                     <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                     {DELIVERY_PROMISE}
                   </span>
@@ -175,14 +175,19 @@ export function TrackOrderView({
                 const reached = idx <= activeStepIndex;
                 return (
                   <div key={stage} className="space-y-2">
+                    <div className="h-1.5 overflow-hidden rounded-full bg-[var(--line)]">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          reached
+                            ? 'w-full bg-[var(--accent)] animate-progress-grow'
+                            : 'w-0 bg-[var(--accent)]'
+                        }`}
+                        style={{ animationDelay: `${idx * 90}ms` }}
+                      />
+                    </div>
                     <div
-                      className={`h-1 rounded-full ${
-                        reached ? 'bg-[#d9b875]' : 'bg-[#472030]'
-                      }`}
-                    />
-                    <div
-                      className={`text-[11px] leading-tight ${
-                        reached ? 'text-[#fff7ec]' : 'text-[#8e7a7f]'
+                      className={`text-[11px] leading-tight transition-colors duration-300 ${
+                        reached ? 'font-medium text-[#fff7ec]' : 'text-[#8e7a7f]'
                       }`}
                     >
                       {stage}
@@ -199,19 +204,28 @@ export function TrackOrderView({
             <div className="space-y-3">
               <h2 className="font-display text-xl text-[#fff7ec]">Items ordered</h2>
               <div className="divide-y divide-[#d9b875]/12 text-sm">
-                {order.items.map((item) => (
-                  <div
-                    key={`${item.productId}-${item.unitPrice}`}
-                    className="flex justify-between py-2.5 gap-4"
-                  >
-                    <span className="text-[#e6d5d2]">
-                      {item.name} × {item.quantity}
-                    </span>
-                    <span className="tabular-nums text-[#fff7ec]">
-                      {formatINR(item.lineTotal)}
-                    </span>
-                  </div>
-                ))}
+                {order.items.map((item, idx) => {
+                  const isFree = Boolean(item.isFreeGift) || item.unitPrice === 0;
+                  const qtyDisplay = item.unitLabel || `× ${item.quantity}`;
+                  return (
+                    <div
+                      key={`${item.productId}-${item.unitPrice}-${isFree ? 'gift' : idx}`}
+                      className="flex justify-between py-2.5 gap-4"
+                    >
+                      <span className="text-[#e6d5d2]">
+                        {item.name}{' '}
+                        <span className="text-xs text-[#b8a3a7]">{qtyDisplay}</span>
+                      </span>
+                      <span
+                        className={`tabular-nums shrink-0 ${
+                          isFree ? 'font-semibold text-[var(--success)]' : 'text-[#fff7ec]'
+                        }`}
+                      >
+                        {isFree ? 'FREE (₹0)' : formatINR(item.lineTotal)}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
               <div className="space-y-1 border-t border-[#d9b875]/15 pt-3 text-sm">
                 <div className="flex justify-between text-[#b8a3a7]">
@@ -219,7 +233,7 @@ export function TrackOrderView({
                   <span className="tabular-nums">{formatINR(order.subtotal)}</span>
                 </div>
                 {(order.couponDiscount ?? 0) > 0 && (
-                  <div className="flex justify-between text-[#7ed9a6]">
+                  <div className="flex justify-between text-[var(--success)]">
                     <span>Coupon ({order.couponCode})</span>
                     <span className="tabular-nums">−{formatINR(order.couponDiscount || 0)}</span>
                   </div>

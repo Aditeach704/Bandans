@@ -6,7 +6,7 @@ export function StoryView({ onExplore }: { onExplore: () => void }) {
   return (
     <div className="mx-auto max-w-5xl px-6 py-16 md:py-24 space-y-16">
       <div className="grid items-stretch gap-12 lg:grid-cols-12">
-        <div className="flex flex-col justify-center space-y-6 lg:col-span-6">
+        <div className="flex flex-col justify-center space-y-6 lg:col-span-6 animate-hero-reveal">
           <div className="text-xs tracking-[0.08em] text-[#d9b875]">
             Our Heritage · Since {BRAND_INFO.founded}
           </div>
@@ -36,14 +36,14 @@ export function StoryView({ onExplore }: { onExplore: () => void }) {
             </button>
           </div>
         </div>
-        <div className="lg:col-span-6">
-          <div className="h-full min-h-[300px] overflow-hidden rounded-sm border border-[#d9b875]/22">
+        <div className="lg:col-span-6 animate-modal-pop" style={{ animationDelay: '90ms' }}>
+          <div className="group h-full min-h-[300px] overflow-hidden rounded-sm border border-[#d9b875]/22">
             <img
               src={STORY_IMG}
               alt="Hand-rolled agarbatti sticks beside raw sandalwood chips and star anise"
               decoding="async"
               referrerPolicy="no-referrer"
-              className="h-full w-full object-cover"
+              className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
             />
           </div>
         </div>
@@ -63,8 +63,12 @@ export function StoryView({ onExplore }: { onExplore: () => void }) {
             title: '03. Ready for Real Photos',
             body: 'Store owners can upload or replace real product pictures anytime directly inside Manage.',
           },
-        ].map((item) => (
-          <div key={item.title} className="space-y-2.5">
+        ].map((item, idx) => (
+          <div
+            key={item.title}
+            style={{ animationDelay: `${idx * 70}ms` }}
+            className="space-y-2.5 animate-card-enter"
+          >
             <h2 className="font-display text-2xl font-medium text-[#e6cb91]">{item.title}</h2>
             <p className="text-sm leading-relaxed text-[#c9b7ba]">{item.body}</p>
           </div>
@@ -83,7 +87,7 @@ export function FaqView({
 }) {
   return (
     <div className="mx-auto max-w-4xl px-6 py-16 md:py-24 space-y-12">
-      <div className="space-y-3">
+      <div className="space-y-3 animate-hero-reveal">
         <div className="text-xs tracking-[0.08em] text-[#d9b875]">
           Help & Contact
         </div>
@@ -105,7 +109,7 @@ export function FaqView({
                 +
               </span>
             </summary>
-            <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[#cab8bb]">{item.a}</p>
+            <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[#cab8bb] group-open:animate-rise-in">{item.a}</p>
           </details>
         ))}
       </div>
